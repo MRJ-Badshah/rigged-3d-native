@@ -75,34 +75,34 @@ class _Cam3D {
     if (engine.mode == 'demo' || engine.phase == 'menu') {
       final a = engine.time * 0.21;
       return _Cam3D(
-        pos: _Vec3(sin(a) * 30.5 + shakeX, 17.5 + shakeY, cos(a) * 30.5),
-        target: const _Vec3(0, 1.0, 0),
+        pos: _Vec3(sin(a) * 32.5 + shakeX, 18.8 + shakeY, cos(a) * 32.5),
+        target: const _Vec3(0, 0.8, 0),
         width: size.width,
         height: size.height,
-        fovDeg: 45,
+        fovDeg: 44,
       );
     }
     if (engine.mode == 'public_client') {
       return _Cam3D(
-        pos: _Vec3(engine.camX + shakeX, 19.5 + shakeY, engine.camZ + 22.0),
+        pos: _Vec3(engine.camX + shakeX, 21.0 + shakeY, engine.camZ + 25.0),
         target: _Vec3(engine.camX, 0.5, engine.camZ),
         width: size.width,
         height: size.height,
-        fovDeg: 46,
+        fovDeg: 45,
       );
     }
     final aspect = size.width / max(1, size.height);
     final distScale = aspect < 1.35 ? 1.24 : 1.0;
     return _Cam3D(
       pos: _Vec3(
-        engine.camX * 0.42 + shakeX,
-        20.5 * distScale + shakeY,
-        engine.camZ * 0.42 + 26.5 * distScale,
+        engine.camX * 0.35 + shakeX,
+        22.8 * distScale + shakeY,
+        engine.camZ * 0.35 + 31.2 * distScale,
       ),
-      target: _Vec3(engine.camX * 0.26, 0.5, engine.camZ * 0.26),
+      target: _Vec3(engine.camX * 0.2, 0.3, engine.camZ * 0.2),
       width: size.width,
       height: size.height,
-      fovDeg: 45,
+      fovDeg: 44,
     );
   }
 }
@@ -133,18 +133,18 @@ class ArenaPainter extends CustomPainter {
   }) {
     final ndl = max(0.0, normal.dot(sunDir));
     final hemi = 0.5 + 0.5 * normal.y;
-    // Stronger 3-tone architectural contrast so faces clearly separate in 3D.
+    // Balanced 3-tone lighting so dark walls still show left/front/right separation.
     final ambBase = preset.id == 'night'
-        ? 0.26
+        ? 0.34
         : preset.id == 'evening'
-            ? 0.36
-            : 0.42;
+            ? 0.40
+            : 0.48;
     final sunStrength = preset.id == 'night'
-        ? 0.52
+        ? 0.58
         : preset.id == 'evening'
-            ? 0.74
-            : 0.66;
-    final skyFill = (normal.x < 0 ? 0.06 : 0.0) + hemi * 0.18;
+            ? 0.78
+            : 0.72;
+    final skyFill = (normal.x < 0 ? 0.1 : 0.0) + hemi * 0.2;
     var light = ambBase + skyFill + ndl * sunStrength + emit;
     if (specPow > 0 && ndl > 0.65) {
       light += pow((ndl - 0.65) / 0.35, 2.0) * specPow;
@@ -556,6 +556,7 @@ class ArenaPainter extends CustomPainter {
       int segs = 14,
       double emit = 0.0,
       double specPow = 0.14,
+      bool drawTop = true,
     }) {
       final step = (pi * 2) / segs;
       for (var i = 0; i < segs; i++) {
@@ -602,7 +603,7 @@ class ArenaPainter extends CustomPainter {
           );
         }
       }
-      if (cam.pos.y <= y0 + h) return;
+      if (!drawTop || cam.pos.y <= y0 + h) return;
       final pts = <({double x, double y, double z})>[];
       var sumZ = 0.0;
       for (var i = 0; i < segs; i++) {
@@ -637,7 +638,7 @@ class ArenaPainter extends CustomPainter {
       }));
     }
 
-    /// Smooth outward-facing 3D hemisphere dome (gives mech heads & caps real 3D curvature!).
+    /// Smooth outward-facing 3D hemisphere dome with sealed apex cap.
     void addDome(
       List<_DrawCmd> list,
       double cx,
@@ -650,11 +651,12 @@ class ArenaPainter extends CustomPainter {
       int rings = 3,
       double emit = 0.0,
       double specPow = 0.24,
+      double depthBias = -0.05,
     }) {
       final stepA = (pi * 2) / segs;
       for (var ir = 0; ir < rings; ir++) {
-        final e0 = (ir / rings) * (pi * 0.48);
-        final e1 = ((ir + 1) / rings) * (pi * 0.48);
+        final e0 = (ir / rings) * (pi * 0.44);
+        final e1 = ((ir + 1) / rings) * (pi * 0.44);
         final r0 = cos(e0) * r, y0 = yBase + sin(e0) * h;
         final r1 = cos(e1) * r, y1 = yBase + sin(e1) * h;
         for (var i = 0; i < segs; i++) {
@@ -664,9 +666,48 @@ class ArenaPainter extends CustomPainter {
           final p11 = _Vec3(cx + cos(a1) * r1, y1, cz + sin(a1) * r1);
           final p01 = _Vec3(cx + cos(a0) * r1, y1, cz + sin(a0) * r1);
           addQuad(list, p10, p00, p01, p11, color,
-              emit: emit, specPow: specPow, strokeWidth: 0.9);
+              emit: emit,
+              specPow: specPow,
+              strokeWidth: 0.9,
+              depthBias: depthBias - ir * 0.02);
         }
       }
+      // Sealed top apex cap
+      final topE = pi * 0.44;
+      final topR = cos(topE) * r;
+      final topY = yBase + sin(topE) * h;
+      final pts = <({double x, double y, double z})>[];
+      var sumZ = 0.0;
+      for (var i = 0; i < segs; i++) {
+        final a = i * stepA;
+        final p = cam.project(_Vec3(cx + cos(a) * topR, topY, cz + sin(a) * topR));
+        if (p == null) return;
+        pts.add(p);
+        sumZ += p.z;
+      }
+      final tc = _shadeColor(
+        color,
+        const _Vec3(0, 1, 0),
+        sunDir,
+        preset,
+        emit: emit,
+        specPow: specPow,
+      );
+      final path = Path()..moveTo(pts.first.x, pts.first.y);
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].x, pts[i].y);
+      }
+      path.close();
+      list.add(_DrawCmd(sumZ / segs + depthBias - rings * 0.02 - 0.02, (c) {
+        c.drawPath(path, Paint()..color = tc);
+        c.drawPath(
+          path,
+          Paint()
+            ..color = tc
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.7,
+        );
+      }));
     }
 
     // 2. Distant Floating 3D Sky Monolith Pylons with glowing top beacons!
@@ -909,13 +950,6 @@ class ArenaPainter extends CustomPainter {
         _Vec3(w.x + w.w / 2 + ox, 0.016, w.z + w.d / 2 + oz),
         _Vec3(w.x - w.w / 2 + ox, 0.016, w.z + w.d / 2 + oz),
       ]);
-      // Soft contact AO frame directly around wall base
-      drawShadowPoly([
-        _Vec3(w.x - w.w / 2 - 0.14, 0.014, w.z - w.d / 2 - 0.14),
-        _Vec3(w.x + w.w / 2 + 0.14, 0.014, w.z - w.d / 2 - 0.14),
-        _Vec3(w.x + w.w / 2 + 0.14, 0.014, w.z + w.d / 2 + 0.14),
-        _Vec3(w.x - w.w / 2 - 0.14, 0.014, w.z + w.d / 2 + 0.14),
-      ]);
     }
     void drawFloorDiscShadow(double cx, double cz, double r, double hScale) {
       final ox = cx + shOffX * hScale * 0.48;
@@ -1020,7 +1054,7 @@ class ArenaPainter extends CustomPainter {
       );
     }
 
-    // 3D Pinball Bumpers (solid cylinders + rounded dome caps!)
+    // 3D Pinball Bumpers (seamless cylinders + rounded dome caps!)
     for (final bp in arena.bumpers) {
       addCylinder(
         worldCmds,
@@ -1028,23 +1062,23 @@ class ArenaPainter extends CustomPainter {
         0,
         bp.z,
         bp.r,
-        1.18,
+        1.14,
         const Color(0xFFF4A623),
-        topColor: const Color(0xFFFFC852),
         bandColor: const Color(0xFF1E2733),
         segs: 16,
         emit: preset.id == 'night' ? 0.35 : 0.08,
+        drawTop: false,
       );
       addDome(
         worldCmds,
         bp.x,
-        1.18,
+        1.14,
         bp.z,
-        bp.r * 0.86,
-        0.44,
+        bp.r,
+        0.52,
         const Color(0xFF1E2733),
-        segs: 12,
-        rings: 2,
+        segs: 16,
+        rings: 3,
       );
     }
 
@@ -1065,18 +1099,55 @@ class ArenaPainter extends CustomPainter {
       );
     }
 
-    // 3D Rotating Spinner Beam
+    // 3D Rotating Spinner Beam (base -> orange bar -> upper collar -> dome!)
     for (final sp in arena.spinners) {
-      addCylinder(worldCmds, sp.x, 0, sp.z, 0.96, sp.h + 0.45,
-          const Color(0xFF1E2733),
-          topColor: const Color(0xFF334155), segs: 12);
-      addDome(worldCmds, sp.x, sp.h + 0.45, sp.z, 0.82, 0.42,
-          const Color(0xFFFF5A3C),
-          segs: 10, rings: 2, emit: preset.id == 'night' ? 0.3 : 0.05);
-      addRotatedBox(worldCmds, sp.x, sp.h * 0.35, sp.z, sp.len, sp.h * 0.55,
-          sp.width, engine.spinnerAngle, const Color(0xFFFF5A3C),
-          topColor: const Color(0xFFFF8668),
-          emit: preset.id == 'night' ? 0.38 : 0.1);
+      addCylinder(
+        worldCmds,
+        sp.x,
+        0,
+        sp.z,
+        0.96,
+        sp.h * 0.38,
+        const Color(0xFF1E2733),
+        topColor: const Color(0xFF334155),
+        segs: 12,
+      );
+      addRotatedBox(
+        worldCmds,
+        sp.x,
+        sp.h * 0.38,
+        sp.z,
+        sp.len,
+        sp.h * 0.52,
+        sp.width,
+        engine.spinnerAngle,
+        const Color(0xFFFF5A3C),
+        topColor: const Color(0xFFFF8668),
+        emit: preset.id == 'night' ? 0.38 : 0.1,
+      );
+      addCylinder(
+        worldCmds,
+        sp.x,
+        sp.h * 0.9,
+        sp.z,
+        0.92,
+        0.34,
+        const Color(0xFF1E2733),
+        segs: 12,
+        drawTop: false,
+      );
+      addDome(
+        worldCmds,
+        sp.x,
+        sp.h * 0.9 + 0.34,
+        sp.z,
+        0.92,
+        0.46,
+        const Color(0xFFFF5A3C),
+        segs: 12,
+        rings: 3,
+        emit: preset.id == 'night' ? 0.3 : 0.05,
+      );
     }
 
     // 3D Mines & Turrets
@@ -1182,8 +1253,8 @@ class ArenaPainter extends CustomPainter {
       // Chunky 3D Torso Cylinder + Rounded Dome Head (smooth volumetric!)
       addCylinder(worldCmds, bx, by + bob + 0.24 * s, bz, 0.64 * s, 1.05 * s,
           bc,
-          topColor: bc, segs: 12, specPow: 0.2);
-      addDome(worldCmds, bx, by + bob + 1.29 * s, bz, 0.63 * s, 0.44 * s, bc,
+          segs: 12, specPow: 0.2, drawTop: false);
+      addDome(worldCmds, bx, by + bob + 1.29 * s, bz, 0.64 * s, 0.44 * s, bc,
           segs: 12, rings: 3, specPow: 0.28);
 
       // Rear Jetpack / Thruster Pack (gives awesome 3D silhouette from behind!)
