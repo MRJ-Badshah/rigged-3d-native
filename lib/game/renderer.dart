@@ -3,16 +3,194 @@ import 'package:flutter/material.dart';
 import 'arenas.dart';
 import 'engine.dart';
 
+class _Vec3 {
+  final double x, y, z;
+  const _Vec3(this.x, this.y, this.z);
+
+  _Vec3 operator +(_Vec3 o) => _Vec3(x + o.x, y + o.y, z + o.z);
+  _Vec3 operator -(_Vec3 o) => _Vec3(x - o.x, y - o.y, z - o.z);
+  _Vec3 operator *(double s) => _Vec3(x * s, y * s, z * s);
+
+  double dot(_Vec3 o) => x * o.x + y * o.y + z * o.z;
+  _Vec3 cross(_Vec3 o) =>
+      _Vec3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
+  double get len => sqrt(x * x + y * y + z * z);
+  _Vec3 norm() {
+    final l = len;
+    return l > 1e-6 ? _Vec3(x / l, y / l, z / l) : const _Vec3(0, 1, 0);
+  }
+}
+
+class _Cam3D {
+  final _Vec3 pos;
+  final _Vec3 right;
+  final _Vec3 up;
+  final _Vec3 fwd;
+  final double focal;
+  final double cx, cy;
+
+  _Cam3D({
+    required this.pos,
+    required _Vec3 target,
+    required double width,
+    required double height,
+    double fovDeg = 45,
+  })  : fwd = (target - pos).norm(),
+        right = (target - pos).norm().cross(const _Vec3(0, 1, 0)).norm(),
+        up = (target - pos)
+            .norm()
+            .cross(const _Vec3(0, 1, 0))
+            .norm()
+            .cross((target - pos).norm())
+            .norm(),
+        focal = (height * 0.5) / tan(fovDeg * pi / 360.0),
+        cx = width * 0.5,
+        cy = height * 0.5;
+
+  /// Returns (screenX, screenY, cameraDepth) or null if behind near plane.
+  ({double x, double y, double z})? project(_Vec3 p) {
+    final rel = p - pos;
+    final depth = rel.dot(fwd);
+    if (depth < 0.8) return null;
+    final rx = rel.dot(right);
+    final ry = rel.dot(up);
+    final k = focal / depth;
+    return (x: cx + rx * k, y: cy - ry * k, z: depth);
+  }
+
+  /// Intersects a screen pixel with the horizontal plane y = planeY.
+  _Vec3? unprojectToPlane(double sx, double sy, double planeY) {
+    final dx = (sx - cx) / focal;
+    final dy = -(sy - cy) / focal;
+    final dir = (fwd + right * dx + up * dy).norm();
+    if (dir.y.abs() < 1e-4) return null;
+    final t = (planeY - pos.y) / dir.y;
+    if (t <= 0) return null;
+    return pos + dir * t;
+  }
+
+  static _Cam3D forEngine(RiggedNativeEngine engine, Size size) {
+    final shakeX = sin(engine.time * 61) * engine.shake * 0.9;
+    final shakeY = cos(engine.time * 53) * engine.shake * 0.6;
+    if (engine.mode == 'demo' || engine.phase == 'menu') {
+      final a = engine.time * 0.21;
+      return _Cam3D(
+        pos: _Vec3(sin(a) * 30.5 + shakeX, 17.5 + shakeY, cos(a) * 30.5),
+        target: const _Vec3(0, 1.0, 0),
+        width: size.width,
+        height: size.height,
+        fovDeg: 45,
+      );
+    }
+    if (engine.mode == 'public_client') {
+      return _Cam3D(
+        pos: _Vec3(engine.camX + shakeX, 19.5 + shakeY, engine.camZ + 22.0),
+        target: _Vec3(engine.camX, 0.5, engine.camZ),
+        width: size.width,
+        height: size.height,
+        fovDeg: 46,
+      );
+    }
+    final aspect = size.width / max(1, size.height);
+    final distScale = aspect < 1.35 ? 1.24 : 1.0;
+    return _Cam3D(
+      pos: _Vec3(
+        engine.camX * 0.42 + shakeX,
+        20.5 * distScale + shakeY,
+        engine.camZ * 0.42 + 26.5 * distScale,
+      ),
+      target: _Vec3(engine.camX * 0.26, 0.5, engine.camZ * 0.26),
+      width: size.width,
+      height: size.height,
+      fovDeg: 45,
+    );
+  }
+}
+
+class _DrawCmd {
+  final double depth;
+  final void Function(Canvas canvas) draw;
+  _DrawCmd(this.depth, this.draw);
+}
+
 class ArenaPainter extends CustomPainter {
   final RiggedNativeEngine engine;
   ArenaPainter(this.engine) : super(repaint: engine);
+
+  static _Vec3 _sunDirFor(String tod) {
+    if (tod == 'evening') return const _Vec3(-0.78, 0.44, 0.44).norm();
+    if (tod == 'night') return const _Vec3(0.45, 0.78, -0.42).norm();
+    return const _Vec3(0.56, 0.72, 0.40).norm();
+  }
+
+  static Color _shadeColor(
+    Color base,
+    _Vec3 normal,
+    _Vec3 sunDir,
+    TimePreset preset, {
+    double emit = 0.0,
+    double specPow = 0.0,
+  }) {
+    final ndl = max(0.0, normal.dot(sunDir));
+    final hemi = 0.5 + 0.5 * normal.y;
+    // Stronger 3-tone architectural contrast so faces clearly separate in 3D.
+    final ambBase = preset.id == 'night'
+        ? 0.26
+        : preset.id == 'evening'
+            ? 0.36
+            : 0.42;
+    final sunStrength = preset.id == 'night'
+        ? 0.52
+        : preset.id == 'evening'
+            ? 0.74
+            : 0.66;
+    final skyFill = (normal.x < 0 ? 0.06 : 0.0) + hemi * 0.18;
+    var light = ambBase + skyFill + ndl * sunStrength + emit;
+    if (specPow > 0 && ndl > 0.65) {
+      light += pow((ndl - 0.65) / 0.35, 2.0) * specPow;
+    }
+
+    if (preset.id == 'evening') {
+      return Color.from(
+        alpha: base.a,
+        red: (base.r * light * 1.09).clamp(0.0, 1.0),
+        green: (base.g * light * 0.92).clamp(0.0, 1.0),
+        blue: (base.b * light * 0.82).clamp(0.0, 1.0),
+      );
+    }
+    if (preset.id == 'night') {
+      return Color.from(
+        alpha: base.a,
+        red: (base.r * light * 0.84).clamp(0.0, 1.0),
+        green: (base.g * light * 0.94).clamp(0.0, 1.0),
+        blue: (base.b * light * 1.18).clamp(0.0, 1.0),
+      );
+    }
+    return Color.from(
+      alpha: base.a,
+      red: (base.r * light).clamp(0.0, 1.0),
+      green: (base.g * light).clamp(0.0, 1.0),
+      blue: (base.b * light).clamp(0.0, 1.0),
+    );
+  }
+
+  /// Exact 3D mouse unprojection matching the active perspective camera.
+  static Offset? unprojectAim(
+      RiggedNativeEngine engine, Size size, Offset screenPos) {
+    final cam = _Cam3D.forEngine(engine, size);
+    final hit = cam.unprojectToPlane(screenPos.dx, screenPos.dy, 0.95);
+    if (hit == null) return null;
+    return Offset(hit.x, hit.z);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final preset = timePresets[engine.timeOfDay] ?? timePresets['day']!;
     final arena = engine.arena;
+    final cam = _Cam3D.forEngine(engine, size);
+    final sunDir = _sunDirFor(engine.timeOfDay);
 
-    // 1. Sky Gradient
+    // 1. Atmospheric Sky Gradient + Horizon Glow
     final skyRect = Offset.zero & size;
     canvas.drawRect(
       skyRect,
@@ -25,89 +203,628 @@ class ArenaPainter extends CustomPainter {
     );
 
     if (preset.stars) {
-      final starPaint = Paint()..color = Colors.white70;
-      for (var i = 0; i < 42; i++) {
-        final sx = ((i * 197.3) % size.width);
-        final sy = ((i * 83.1) % (size.height * 0.45));
-        canvas.drawCircle(Offset(sx, sy), (i % 3 == 0) ? 1.8 : 1.0, starPaint);
+      final sp = Paint()..color = Colors.white70;
+      for (var i = 0; i < 72; i++) {
+        final sx = (i * 197.3) % size.width;
+        final sy = (i * 83.1) % (size.height * 0.56);
+        final twinkle = 0.65 + 0.35 * sin(engine.time * 2.1 + i * 1.7);
+        sp.color = Colors.white.withValues(alpha: twinkle * 0.85);
+        canvas.drawCircle(Offset(sx, sy), (i % 4 == 0) ? 1.8 : 1.0, sp);
       }
     }
 
-    // 2. Projection Transform (clean angled 3D isometric-perspective!)
-    final fitX = size.width / (arena.isBig ? 28.0 : (arena.halfW * 2.28));
-    final fitY = size.height / (arena.isBig ? 20.0 : (arena.halfD * 2.55));
-    final scale = min(fitX, fitY);
-    final shX = (sin(engine.time * 61) * engine.shake * 8);
-    final shY = (cos(engine.time * 53) * engine.shake * 6);
-    final origin = Offset(size.width * 0.5 + shX, size.height * 0.53 + shY);
-    final camX = engine.camX;
-    final camZ = engine.camZ;
+    // Soft distant horizon mist band for atmospheric perspective depth
+    final mistColor = preset.id == 'night'
+        ? const Color(0x55243A5E)
+        : preset.id == 'evening'
+            ? const Color(0x66FF9E64)
+            : const Color(0x55FFFFFF);
+    canvas.drawRect(
+      Rect.fromLTWH(0, size.height * 0.34, size.width, size.height * 0.36),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [const Color(0x00FFFFFF), mistColor, const Color(0x00FFFFFF)],
+        ).createShader(
+          Rect.fromLTWH(0, size.height * 0.34, size.width, size.height * 0.36),
+        ),
+    );
 
-    Offset p3(double x, double y, double z) {
-      final dx = x - camX;
-      final dz = z - camZ;
-      final persp = 1.0 + dz * 0.012;
-      return Offset(
-        origin.dx + dx * scale * persp,
-        origin.dy + (dz * 0.78 - y * 0.92) * scale * persp,
+    // Sun / moon halo disc in sky
+    final haloPos = Offset(
+      preset.id == 'evening' ? size.width * 0.22 : size.width * 0.78,
+      preset.id == 'evening' ? size.height * 0.28 : size.height * 0.15,
+    );
+    final haloR = preset.id == 'evening' ? 108.0 : 58.0;
+    canvas.drawCircle(
+      haloPos,
+      haloR,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            preset.id == 'night'
+                ? const Color(0x99CFE4FF)
+                : preset.id == 'evening'
+                    ? const Color(0xAAFFBE76)
+                    : const Color(0x77FFF8E1),
+            const Color(0x00FFFFFF),
+          ],
+        ).createShader(Rect.fromCircle(center: haloPos, radius: haloR)),
+    );
+
+    final bgCmds = <_DrawCmd>[];
+    final worldCmds = <_DrawCmd>[];
+
+    void addQuad(
+      List<_DrawCmd> list,
+      _Vec3 v0,
+      _Vec3 v1,
+      _Vec3 v2,
+      _Vec3 v3,
+      Color color, {
+      bool cull = true,
+      double depthBias = 0,
+      double strokeWidth = 0.65,
+      Color? edgeColor,
+      bool unlit = false,
+      double emit = 0.0,
+      double specPow = 0.0,
+    }) {
+      final n = (v1 - v0).cross(v2 - v0).norm();
+      final center = (v0 + v1 + v2 + v3) * 0.25;
+      if (cull && n.dot(cam.pos - center) <= 0) return;
+
+      final p0 = cam.project(v0);
+      final p1 = cam.project(v1);
+      final p2 = cam.project(v2);
+      final p3 = cam.project(v3);
+      if (p0 == null || p1 == null || p2 == null || p3 == null) return;
+
+      final shaded = unlit
+          ? color
+          : _shadeColor(color, n, sunDir, preset, emit: emit, specPow: specPow);
+      final avgZ = (p0.z + p1.z + p2.z + p3.z) * 0.25 + depthBias;
+      final path = Path()
+        ..moveTo(p0.x, p0.y)
+        ..lineTo(p1.x, p1.y)
+        ..lineTo(p2.x, p2.y)
+        ..lineTo(p3.x, p3.y)
+        ..close();
+
+      list.add(_DrawCmd(avgZ, (c) {
+        c.drawPath(path, Paint()..color = shaded);
+        if (edgeColor != null) {
+          c.drawPath(
+            path,
+            Paint()
+              ..color = edgeColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = strokeWidth
+              ..strokeJoin = StrokeJoin.round,
+          );
+        } else if (strokeWidth > 0) {
+          c.drawPath(
+            path,
+            Paint()
+              ..color = shaded
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = strokeWidth
+              ..strokeJoin = StrokeJoin.round,
+          );
+        }
+      }));
+    }
+
+    final archEdge = preset.id == 'night'
+        ? const Color(0x33050911)
+        : const Color(0x28101824);
+
+    void addBox(
+      List<_DrawCmd> list,
+      double cx,
+      double y0,
+      double cz,
+      double w,
+      double h,
+      double d,
+      Color baseColor, {
+      Color? topColor,
+      Color? stripColor,
+      Color? edgeColor,
+      double emit = 0.0,
+      double depthBias = 0.0,
+      bool drawTop = true,
+      bool drawFront = true,
+      bool drawBack = true,
+      bool drawLeft = true,
+      bool drawRight = true,
+      bool drawBottom = false,
+      double strokeWidth = 0.65,
+    }) {
+      final hx = w * 0.5, hz = d * 0.5;
+      final a = _Vec3(cx - hx, y0, cz - hz);
+      final b = _Vec3(cx + hx, y0, cz - hz);
+      final c = _Vec3(cx + hx, y0, cz + hz);
+      final dd = _Vec3(cx - hx, y0, cz + hz);
+      final e = _Vec3(cx - hx, y0 + h, cz - hz);
+      final f = _Vec3(cx + hx, y0 + h, cz - hz);
+      final g = _Vec3(cx + hx, y0 + h, cz + hz);
+      final hh = _Vec3(cx - hx, y0 + h, cz + hz);
+
+      if (drawTop && cam.pos.y > y0 + h) {
+        addQuad(list, hh, g, f, e, topColor ?? baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+      if (drawBottom && cam.pos.y < y0) {
+        addQuad(list, a, b, c, dd, baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+      if (drawFront) {
+        addQuad(list, dd, c, g, hh, baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+      if (drawBack) {
+        addQuad(list, b, a, e, f, baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+      if (drawRight) {
+        addQuad(list, c, b, f, g, baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+      if (drawLeft) {
+        addQuad(list, a, dd, hh, e, baseColor,
+            depthBias: depthBias,
+            emit: emit,
+            edgeColor: edgeColor,
+            strokeWidth: strokeWidth);
+      }
+
+      if (stripColor != null) {
+        final sy0 = y0 + 0.14, sy1 = y0 + 0.34, o = 0.035;
+        final se = preset.id == 'night' ? 0.65 : 0.16;
+        if (drawFront) {
+          addQuad(
+            list,
+            _Vec3(cx - hx - o, sy0, cz + hz + o),
+            _Vec3(cx + hx + o, sy0, cz + hz + o),
+            _Vec3(cx + hx + o, sy1, cz + hz + o),
+            _Vec3(cx - hx - o, sy1, cz + hz + o),
+            stripColor,
+            emit: se,
+            depthBias: depthBias - 0.05,
+            strokeWidth: 0.4,
+          );
+        }
+        if (drawBack) {
+          addQuad(
+            list,
+            _Vec3(cx + hx + o, sy0, cz - hz - o),
+            _Vec3(cx - hx - o, sy0, cz - hz - o),
+            _Vec3(cx - hx - o, sy1, cz - hz - o),
+            _Vec3(cx + hx + o, sy1, cz - hz - o),
+            stripColor,
+            emit: se,
+            depthBias: depthBias - 0.05,
+            strokeWidth: 0.4,
+          );
+        }
+        if (drawRight) {
+          addQuad(
+            list,
+            _Vec3(cx + hx + o, sy0, cz + hz + o),
+            _Vec3(cx + hx + o, sy0, cz - hz - o),
+            _Vec3(cx + hx + o, sy1, cz - hz - o),
+            _Vec3(cx + hx + o, sy1, cz + hz + o),
+            stripColor,
+            emit: se,
+            depthBias: depthBias - 0.05,
+            strokeWidth: 0.4,
+          );
+        }
+        if (drawLeft) {
+          addQuad(
+            list,
+            _Vec3(cx - hx - o, sy0, cz - hz - o),
+            _Vec3(cx - hx - o, sy0, cz + hz + o),
+            _Vec3(cx - hx - o, sy1, cz + hz + o),
+            _Vec3(cx - hx - o, sy1, cz - hz - o),
+            stripColor,
+            emit: se,
+            depthBias: depthBias - 0.05,
+            strokeWidth: 0.4,
+          );
+        }
+      }
+    }
+
+    /// Subdivides long walls into smaller 3D chunks with only exposed outer faces
+    /// for rock-solid Painter's depth sorting against bots and bullets.
+    void addWallSubdivided(
+      List<_DrawCmd> list,
+      double cx,
+      double y0,
+      double cz,
+      double w,
+      double h,
+      double d,
+      Color baseColor, {
+      Color? topColor,
+      Color? altTopColor,
+      Color? stripColor,
+      Color? edgeColor,
+      double maxSeg = 3.8,
+      double emit = 0.0,
+    }) {
+      final nx = max(1, (w / maxSeg).ceil());
+      final nz = max(1, (d / maxSeg).ceil());
+      final sw = w / nx, sd = d / nz;
+      final xStart = cx - w * 0.5, zStart = cz - d * 0.5;
+      for (var iz = 0; iz < nz; iz++) {
+        for (var ix = 0; ix < nx; ix++) {
+          final sx = xStart + (ix + 0.5) * sw;
+          final sz = zStart + (iz + 0.5) * sd;
+          final tc = (altTopColor != null && (ix + iz).isOdd)
+              ? altTopColor
+              : topColor;
+          addBox(
+            list,
+            sx,
+            y0,
+            sz,
+            sw,
+            h,
+            sd,
+            baseColor,
+            topColor: tc,
+            stripColor: stripColor,
+            edgeColor: edgeColor,
+            emit: emit,
+            drawLeft: ix == 0,
+            drawRight: ix == nx - 1,
+            drawBack: iz == 0,
+            drawFront: iz == nz - 1,
+            strokeWidth: 0.7,
+          );
+        }
+      }
+    }
+
+    void addRotatedBox(
+      List<_DrawCmd> list,
+      double cx,
+      double y0,
+      double cz,
+      double len,
+      double h,
+      double wid,
+      double yaw,
+      Color color, {
+      Color? topColor,
+      double emit = 0.0,
+      double strokeWidth = 0.65,
+    }) {
+      final cosY = cos(yaw), sinY = sin(yaw);
+      _Vec3 loc(double lx, double ly, double lz) => _Vec3(
+            cx + lx * cosY - lz * sinY,
+            y0 + ly,
+            cz + lx * sinY + lz * cosY,
+          );
+      final hl = len * 0.5, hw = wid * 0.5;
+      final a = loc(-hl, 0, -hw),
+          b = loc(hl, 0, -hw),
+          c = loc(hl, 0, hw),
+          d = loc(-hl, 0, hw);
+      final e = loc(-hl, h, -hw),
+          f = loc(hl, h, -hw),
+          g = loc(hl, h, hw),
+          hh = loc(-hl, h, hw);
+      addQuad(list, hh, g, f, e, topColor ?? color,
+          emit: emit, strokeWidth: strokeWidth);
+      addQuad(list, d, c, g, hh, color, emit: emit, strokeWidth: strokeWidth);
+      addQuad(list, b, a, e, f, color, emit: emit, strokeWidth: strokeWidth);
+      addQuad(list, c, b, f, g, color, emit: emit, strokeWidth: strokeWidth);
+      addQuad(list, a, d, hh, e, color, emit: emit, strokeWidth: strokeWidth);
+    }
+
+    /// Outward-facing, properly backface-culled 3D cylinder (fixed winding!).
+    void addCylinder(
+      List<_DrawCmd> list,
+      double cx,
+      double y0,
+      double cz,
+      double r,
+      double h,
+      Color sideColor, {
+      Color? topColor,
+      Color? bandColor,
+      int segs = 14,
+      double emit = 0.0,
+      double specPow = 0.14,
+    }) {
+      final step = (pi * 2) / segs;
+      for (var i = 0; i < segs; i++) {
+        final a0 = i * step, a1 = (i + 1) * step;
+        final x0 = cx + cos(a0) * r, z0 = cz + sin(a0) * r;
+        final x1 = cx + cos(a1) * r, z1 = cz + sin(a1) * r;
+        // Outward winding: (x1,y0,z1) -> (x0,y0,z0) -> (x0,y1,z0) -> (x1,y1,z1)
+        addQuad(
+          list,
+          _Vec3(x1, y0, z1),
+          _Vec3(x0, y0, z0),
+          _Vec3(x0, y0 + h, z0),
+          _Vec3(x1, y0 + h, z1),
+          sideColor,
+          emit: emit,
+          strokeWidth: 0.9,
+          specPow: specPow,
+        );
+        if (bandColor != null) {
+          final br = r + 0.03;
+          final bx0 = cx + cos(a0) * br, bz0 = cz + sin(a0) * br;
+          final bx1 = cx + cos(a1) * br, bz1 = cz + sin(a1) * br;
+          final by0 = y0 + h * 0.24, by1 = y0 + h * 0.36;
+          final by2 = y0 + h * 0.68, by3 = y0 + h * 0.80;
+          addQuad(
+            list,
+            _Vec3(bx1, by0, bz1),
+            _Vec3(bx0, by0, bz0),
+            _Vec3(bx0, by1, bz0),
+            _Vec3(bx1, by1, bz1),
+            bandColor,
+            depthBias: -0.02,
+            strokeWidth: 0.7,
+          );
+          addQuad(
+            list,
+            _Vec3(bx1, by2, bz1),
+            _Vec3(bx0, by2, bz0),
+            _Vec3(bx0, by3, bz0),
+            _Vec3(bx1, by3, bz1),
+            bandColor,
+            depthBias: -0.02,
+            strokeWidth: 0.7,
+          );
+        }
+      }
+      if (cam.pos.y <= y0 + h) return;
+      final pts = <({double x, double y, double z})>[];
+      var sumZ = 0.0;
+      for (var i = 0; i < segs; i++) {
+        final a = i * step;
+        final p = cam.project(_Vec3(cx + cos(a) * r, y0 + h, cz + sin(a) * r));
+        if (p == null) return;
+        pts.add(p);
+        sumZ += p.z;
+      }
+      final tc = _shadeColor(
+        topColor ?? sideColor,
+        const _Vec3(0, 1, 0),
+        sunDir,
+        preset,
+        emit: emit,
+        specPow: specPow,
+      );
+      final path = Path()..moveTo(pts.first.x, pts.first.y);
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].x, pts[i].y);
+      }
+      path.close();
+      list.add(_DrawCmd(sumZ / segs - 0.02, (c) {
+        c.drawPath(path, Paint()..color = tc);
+        c.drawPath(
+          path,
+          Paint()
+            ..color = tc
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.65,
+        );
+      }));
+    }
+
+    /// Smooth outward-facing 3D hemisphere dome (gives mech heads & caps real 3D curvature!).
+    void addDome(
+      List<_DrawCmd> list,
+      double cx,
+      double yBase,
+      double cz,
+      double r,
+      double h,
+      Color color, {
+      int segs = 12,
+      int rings = 3,
+      double emit = 0.0,
+      double specPow = 0.24,
+    }) {
+      final stepA = (pi * 2) / segs;
+      for (var ir = 0; ir < rings; ir++) {
+        final e0 = (ir / rings) * (pi * 0.48);
+        final e1 = ((ir + 1) / rings) * (pi * 0.48);
+        final r0 = cos(e0) * r, y0 = yBase + sin(e0) * h;
+        final r1 = cos(e1) * r, y1 = yBase + sin(e1) * h;
+        for (var i = 0; i < segs; i++) {
+          final a0 = i * stepA, a1 = (i + 1) * stepA;
+          final p00 = _Vec3(cx + cos(a0) * r0, y0, cz + sin(a0) * r0);
+          final p10 = _Vec3(cx + cos(a1) * r0, y0, cz + sin(a1) * r0);
+          final p11 = _Vec3(cx + cos(a1) * r1, y1, cz + sin(a1) * r1);
+          final p01 = _Vec3(cx + cos(a0) * r1, y1, cz + sin(a0) * r1);
+          addQuad(list, p10, p00, p01, p11, color,
+              emit: emit, specPow: specPow, strokeWidth: 0.9);
+        }
+      }
+    }
+
+    // 2. Distant Floating 3D Sky Monolith Pylons with glowing top beacons!
+    final pylonColor = preset.id == 'night'
+        ? const Color(0xFF1A2840)
+        : preset.id == 'evening'
+            ? const Color(0xFF563B4D)
+            : const Color(0xFFC9D8E6);
+    final sd = arena.isBig ? 1.85 : 1.0;
+    final pylons = [
+      [-26.0, -14.0, -20.0, 4.4, 23.0],
+      [28.0, -15.0, -22.0, 5.2, 27.0],
+      [-29.0, -18.0, 16.0, 4.8, 20.0],
+      [27.0, -13.0, 19.0, 3.8, 18.0],
+      [0.0, -18.0, -32.0, 10.0, 17.0],
+    ];
+    for (final py in pylons) {
+      final bob = sin(engine.time * 0.45 + py[0] * 0.1) * 0.45;
+      addBox(
+        bgCmds,
+        py[0] * sd,
+        py[1] + bob,
+        py[2] * sd,
+        py[3] * sd,
+        py[4],
+        py[3] * sd,
+        pylonColor,
+        topColor: arena.accent.withValues(alpha: 0.85),
+        emit: preset.id == 'night' ? 0.15 : 0.0,
+        edgeColor: archEdge,
+      );
+    }
+    bgCmds.sort((a, b) => b.depth.compareTo(a.depth));
+    for (final cmd in bgCmds) {
+      cmd.draw(canvas);
+    }
+
+    // 3. Thick Floating Architectural Arena Slab & Under-Deck
+    final hw = arena.halfW, hd = arena.halfD;
+    final slabCmds = <_DrawCmd>[];
+    addBox(
+      slabCmds,
+      0,
+      -4.8,
+      0,
+      hw * 2 - 2.6,
+      2.3,
+      hd * 2 - 2.6,
+      const Color(0xFF121B26),
+      edgeColor: const Color(0x33000000),
+    );
+    addBox(
+      slabCmds,
+      0,
+      -2.55,
+      0,
+      hw * 2 + 1.6,
+      2.55,
+      hd * 2 + 1.6,
+      arena.wall,
+      topColor: arena.floorA,
+      stripColor: arena.accent,
+      edgeColor: archEdge,
+    );
+    slabCmds.sort((a, b) => b.depth.compareTo(a.depth));
+    for (final cmd in slabCmds) {
+      cmd.draw(canvas);
+    }
+
+    // 4. Playable Perspective Checkerboard Tile Floor
+    final txCount = max(8, (hw * 2 / 2.6).round());
+    final tzCount = max(6, (hd * 2 / 2.6).round());
+    final tw = (hw * 2) / txCount, td = (hd * 2) / tzCount;
+    final fa = _shadeColor(arena.floorA, const _Vec3(0, 1, 0), sunDir, preset);
+    final fb = _shadeColor(arena.floorB, const _Vec3(0, 1, 0), sunDir, preset);
+    final gridLinePaint = Paint()
+      ..color = Colors.black.withValues(alpha: preset.id == 'night' ? 0.16 : 0.06)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+    final tileFill = Paint();
+    for (var iz = 0; iz < tzCount; iz++) {
+      for (var ix = 0; ix < txCount; ix++) {
+        final x0 = -hw + ix * tw, z0 = -hd + iz * td;
+        final p0 = cam.project(_Vec3(x0, 0, z0));
+        final p1 = cam.project(_Vec3(x0 + tw, 0, z0));
+        final p2 = cam.project(_Vec3(x0 + tw, 0, z0 + td));
+        final p3 = cam.project(_Vec3(x0, 0, z0 + td));
+        if (p0 == null || p1 == null || p2 == null || p3 == null) continue;
+        final path = Path()
+          ..moveTo(p0.x, p0.y)
+          ..lineTo(p1.x, p1.y)
+          ..lineTo(p2.x, p2.y)
+          ..lineTo(p3.x, p3.y)
+          ..close();
+        tileFill.color = (ix + iz).isEven ? fa : fb;
+        canvas.drawPath(path, tileFill);
+        canvas.drawPath(path, gridLinePaint);
+      }
+    }
+
+    // Center glowing court ring & crosshairs
+    final crPts = <Offset>[];
+    final rr = arena.isBig ? 5.2 : 2.9;
+    for (var i = 0; i < 36; i++) {
+      final a = (i / 36) * pi * 2;
+      final p = cam.project(_Vec3(cos(a) * rr, 0.02, sin(a) * rr));
+      if (p != null) crPts.add(Offset(p.x, p.y));
+    }
+    if (crPts.length > 2) {
+      canvas.drawPath(
+        Path()..addPolygon(crPts, true),
+        Paint()
+          ..color = arena.accent.withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.2,
       );
     }
 
-    void drawPoly(List<Offset> pts, Color color) {
-      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-      for (var i = 1; i < pts.length; i++) {
-        path.lineTo(pts[i].dx, pts[i].dy);
-      }
-      path.close();
-      canvas.drawPath(path, Paint()..color = color);
-    }
-
-    // 3. Under-slab 3D thickness
-    final hw = arena.halfW, hd = arena.halfD;
-    drawPoly([p3(-hw - 0.6, 0, hd + 0.6), p3(hw + 0.6, 0, hd + 0.6), p3(hw + 0.6, -2.2, hd + 0.6), p3(-hw - 0.6, -2.2, hd + 0.6)], _darken(arena.wall, 0.45));
-    drawPoly([p3(-hw - 0.6, 0, -hd - 0.6), p3(hw + 0.6, 0, -hd - 0.6), p3(hw + 0.6, 0, hd + 0.6), p3(-hw - 0.6, 0, hd + 0.6)], arena.wall);
-
-    // 4. Playable checkerboard tile floor
-    final tilesX = (hw * 2 / 2.5).round();
-    final tilesZ = (hd * 2 / 2.5).round();
-    final tw = hw * 2 / tilesX, td = hd * 2 / tilesZ;
-    final tileA = _tint(arena.floorA, preset.shadeFactor);
-    final tileB = _tint(arena.floorB, preset.shadeFactor);
-    for (var iz = 0; iz < tilesZ; iz++) {
-      for (var ix = 0; ix < tilesX; ix++) {
-        final x0 = -hw + ix * tw, z0 = -hd + iz * td;
-        drawPoly([p3(x0, 0, z0), p3(x0 + tw, 0, z0), p3(x0 + tw, 0, z0 + td), p3(x0, 0, z0 + td)], (ix + iz).isEven ? tileA : tileB);
-      }
-    }
-
-    // Center court ring
-    final centerRingPts = <Offset>[];
-    final rr = arena.isBig ? 5.0 : 2.8;
-    for (var i = 0; i < 32; i++) {
-      final a = (i / 32) * pi * 2;
-      centerRingPts.add(p3(cos(a) * rr, 0.02, sin(a) * rr));
-    }
-    final crPath = Path()..addPolygon(centerRingPts, true);
-    canvas.drawPath(crPath, Paint()..color = arena.accent.withValues(alpha: 0.45)..style = PaintingStyle.stroke..strokeWidth = 3.2);
-
-    // Pits
+    // Open Drop-Off Pits (with inner side walls for real 3D hole depth!)
     for (final pit in arena.pits) {
-      drawPoly([
-        p3(pit.x - pit.w / 2, 0.01, pit.z - pit.d / 2),
-        p3(pit.x + pit.w / 2, 0.01, pit.z - pit.d / 2),
-        p3(pit.x + pit.w / 2, 0.01, pit.z + pit.d / 2),
-        p3(pit.x - pit.w / 2, 0.01, pit.z + pit.d / 2),
-      ], const Color(0xFF0A111D));
-      final rim = Path()..addPolygon([
-        p3(pit.x - pit.w / 2, 0.03, pit.z - pit.d / 2),
-        p3(pit.x + pit.w / 2, 0.03, pit.z - pit.d / 2),
-        p3(pit.x + pit.w / 2, 0.03, pit.z + pit.d / 2),
-        p3(pit.x - pit.w / 2, 0.03, pit.z + pit.d / 2),
-      ], true);
-      canvas.drawPath(rim, Paint()..color = const Color(0xFFFF5A3C)..style = PaintingStyle.stroke..strokeWidth = 2.6);
+      final x0 = pit.x - pit.w / 2, x1 = pit.x + pit.w / 2;
+      final z0 = pit.z - pit.d / 2, z1 = pit.z + pit.d / 2;
+      final pTop = [
+        cam.project(_Vec3(x0, 0.015, z0)),
+        cam.project(_Vec3(x1, 0.015, z0)),
+        cam.project(_Vec3(x1, 0.015, z1)),
+        cam.project(_Vec3(x0, 0.015, z1)),
+      ];
+      if (pTop.every((e) => e != null)) {
+        final poly = Path()
+          ..addPolygon(pTop.map((e) => Offset(e!.x, e.y)).toList(), true);
+        canvas.drawPath(poly, Paint()..color = const Color(0xFF070D18));
+        // Inner vertical drop rim
+        final backBotL = cam.project(_Vec3(x0, -2.0, z0));
+        final backBotR = cam.project(_Vec3(x1, -2.0, z0));
+        if (backBotL != null && backBotR != null) {
+          canvas.drawPath(
+            Path()
+              ..addPolygon([
+                Offset(pTop[0]!.x, pTop[0]!.y),
+                Offset(pTop[1]!.x, pTop[1]!.y),
+                Offset(backBotR.x, backBotR.y),
+                Offset(backBotL.x, backBotL.y),
+              ], true),
+            Paint()..color = const Color(0xFF152032),
+          );
+        }
+        canvas.drawPath(
+          poly,
+          Paint()
+            ..color = const Color(0xFFFF5A3C)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.6,
+        );
+      }
     }
 
-    // Elemental floor zones
+    // Elemental Floor Zones
     for (final z in engine.zones) {
       final c = z.kind == 'fire'
           ? const Color(0x99FF6B2B)
@@ -117,192 +834,556 @@ class ArenaPainter extends CustomPainter {
       final pts = <Offset>[];
       for (var i = 0; i < 16; i++) {
         final a = (i / 16) * pi * 2;
-        pts.add(p3(z.x + cos(a) * z.r, 0.04, z.z + sin(a) * z.r));
+        final p =
+            cam.project(_Vec3(z.x + cos(a) * z.r, 0.04, z.z + sin(a) * z.r));
+        if (p != null) pts.add(Offset(p.x, p.y));
       }
-      drawPoly(pts, c);
+      if (pts.length > 2) {
+        canvas.drawPath(Path()..addPolygon(pts, true), Paint()..color = c);
+      }
     }
 
-    // Sudden-Death shrinking hazard ring
+    // Shrinking Sudden-Death Ring
     if (engine.roundTimer <= 16 && !arena.isBig && engine.phase == 'playing') {
       final zPts = <Offset>[];
       for (var i = 0; i < 40; i++) {
         final a = (i / 40) * pi * 2;
-        zPts.add(p3(cos(a) * engine.zoneRadius, 0.06, sin(a) * engine.zoneRadius));
+        final p = cam.project(_Vec3(
+            cos(a) * engine.zoneRadius, 0.08, sin(a) * engine.zoneRadius));
+        if (p != null) zPts.add(Offset(p.x, p.y));
       }
-      canvas.drawPath(
-        Path()..addPolygon(zPts, true),
-        Paint()..color = const Color(0xFFFF432A).withValues(alpha: 0.72 + sin(engine.time * 9) * 0.2)..style = PaintingStyle.stroke..strokeWidth = 4.0,
-      );
+      if (zPts.length > 2) {
+        canvas.drawPath(
+          Path()..addPolygon(zPts, true),
+          Paint()
+            ..color = const Color(0xFFFF432A)
+                .withValues(alpha: 0.72 + sin(engine.time * 9) * 0.2)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 4.0,
+        );
+      }
     }
 
-    // Shockwaves
+    // Shockwave Rings
     for (final sw in engine.shockwaves) {
       final t = 1 - sw.life / sw.maxLife;
       final r = 0.5 + t * sw.radius;
       final pts = <Offset>[];
       for (var i = 0; i < 24; i++) {
         final a = (i / 24) * pi * 2;
-        pts.add(p3(sw.x + cos(a) * r, 0.14, sw.z + sin(a) * r));
+        final p = cam
+            .project(_Vec3(sw.x + cos(a) * r, 0.14, sw.z + sin(a) * r));
+        if (p != null) pts.add(Offset(p.x, p.y));
       }
-      canvas.drawPath(
-        Path()..addPolygon(pts, true),
-        Paint()..color = sw.color.withValues(alpha: (1 - t).clamp(0, 1) * 0.85)..style = PaintingStyle.stroke..strokeWidth = 3.5,
-      );
+      if (pts.length > 2) {
+        canvas.drawPath(
+          Path()..addPolygon(pts, true),
+          Paint()
+            ..color = sw.color.withValues(alpha: (1 - t).clamp(0, 1) * 0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3.5,
+        );
+      }
     }
 
-    // Hazard Border Rails
-    const bt = 0.75;
-    _drawBox3D(canvas, p3, 0, -hd - bt / 2, hw * 2 + bt * 2, bt, 1.0, arena.wall, const Color(0xFFF4A623));
-    _drawBox3D(canvas, p3, -hw - bt / 2, 0, bt, hd * 2, 1.0, arena.wall, const Color(0xFFF4A623));
-    _drawBox3D(canvas, p3, hw + bt / 2, 0, bt, hd * 2, 1.0, arena.wall, const Color(0xFFF4A623));
-
-    // Depth-sorted drawable objects (walls, bumpers, barrels, mines, turrets, decoys, bots!)
-    final drawList = <_DepthItem>[];
+    // Real Directional Floor Shadows (cast opposite sunDir)
+    final shOffX = -sunDir.x * 1.5;
+    final shOffZ = -sunDir.z * 1.5;
+    final shadowPaint = Paint()..color = preset.shadowColor;
+    void drawShadowPoly(List<_Vec3> worldPts) {
+      final pts = worldPts.map(cam.project).toList();
+      if (pts.every((e) => e != null)) {
+        canvas.drawPath(
+          Path()
+            ..addPolygon(pts.map((e) => Offset(e!.x, e.y)).toList(), true),
+          shadowPaint,
+        );
+      }
+    }
 
     for (final w in arena.walls) {
-      drawList.add(_DepthItem(w.z + w.d * 0.5, () {
-        // Soft ground shadow
-        drawPoly([
-          p3(w.x - w.w / 2 + 0.5, 0.02, w.z - w.d / 2 + 0.6),
-          p3(w.x + w.w / 2 + 0.5, 0.02, w.z - w.d / 2 + 0.6),
-          p3(w.x + w.w / 2 + 0.5, 0.02, w.z + w.d / 2 + 0.6),
-          p3(w.x - w.w / 2 + 0.5, 0.02, w.z + w.d / 2 + 0.6),
-        ], preset.shadowColor);
-        _drawBox3D(canvas, p3, w.x, w.z, w.w, w.d, w.h, arena.wall, _tint(const Color(0xFFF7F3EB), preset.shadeFactor));
-      }));
+      final ox = shOffX * w.h * 0.6, oz = shOffZ * w.h * 0.6;
+      drawShadowPoly([
+        _Vec3(w.x - w.w / 2 + ox, 0.016, w.z - w.d / 2 + oz),
+        _Vec3(w.x + w.w / 2 + ox, 0.016, w.z - w.d / 2 + oz),
+        _Vec3(w.x + w.w / 2 + ox, 0.016, w.z + w.d / 2 + oz),
+        _Vec3(w.x - w.w / 2 + ox, 0.016, w.z + w.d / 2 + oz),
+      ]);
+      // Soft contact AO frame directly around wall base
+      drawShadowPoly([
+        _Vec3(w.x - w.w / 2 - 0.14, 0.014, w.z - w.d / 2 - 0.14),
+        _Vec3(w.x + w.w / 2 + 0.14, 0.014, w.z - w.d / 2 - 0.14),
+        _Vec3(w.x + w.w / 2 + 0.14, 0.014, w.z + w.d / 2 + 0.14),
+        _Vec3(w.x - w.w / 2 - 0.14, 0.014, w.z + w.d / 2 + 0.14),
+      ]);
+    }
+    void drawFloorDiscShadow(double cx, double cz, double r, double hScale) {
+      final ox = cx + shOffX * hScale * 0.48;
+      final oz = cz + shOffZ * hScale * 0.48;
+      final pts = <Offset>[];
+      for (var i = 0; i < 14; i++) {
+        final a = (i / 14) * pi * 2;
+        final p =
+            cam.project(_Vec3(ox + cos(a) * r, 0.02, oz + sin(a) * r));
+        if (p != null) pts.add(Offset(p.x, p.y));
+      }
+      if (pts.length > 2) {
+        canvas.drawPath(Path()..addPolygon(pts, true), shadowPaint);
+      }
     }
 
     for (final bp in arena.bumpers) {
-      drawList.add(_DepthItem(bp.z, () {
-        final base = p3(bp.x, 0.02, bp.z);
-        final top = p3(bp.x, 1.25, bp.z);
-        final rPx = bp.r * scale;
-        canvas.drawOval(Rect.fromCenter(center: base.translate(4, 5), width: rPx * 2.1, height: rPx * 1.55), Paint()..color = preset.shadowColor);
-        canvas.drawOval(Rect.fromCenter(center: base, width: rPx * 2, height: rPx * 1.5), Paint()..color = const Color(0xFFD9820B));
-        canvas.drawRect(Rect.fromLTRB(base.dx - rPx, top.dy, base.dx + rPx, base.dy), Paint()..color = const Color(0xFFF4A623));
-        canvas.drawOval(Rect.fromCenter(center: top, width: rPx * 2, height: rPx * 1.5), Paint()..color = const Color(0xFFFFC145));
-        canvas.drawOval(Rect.fromCenter(center: top, width: rPx * 1.35, height: rPx * 1.0), Paint()..color = const Color(0xFF1E2733));
-      }));
+      drawFloorDiscShadow(bp.x, bp.z, bp.r * 1.08, 1.4);
+    }
+    for (final br in engine.barrels) {
+      if (br.alive) drawFloorDiscShadow(br.x, br.z, br.r * 1.12, 1.5);
     }
 
+    // 5. All 3D Objects submitted into unified depth buffer (far -> near)
+    // Subdivided hazard-striped border rails!
+    const bt = 0.88;
+    const amber = Color(0xFFF4A623);
+    const charcoal = Color(0xFF1F2A37);
+    addWallSubdivided(worldCmds, 0, 0, -hd - bt / 2, hw * 2 + bt * 2, 1.1, bt,
+        arena.wall,
+        topColor: amber,
+        altTopColor: charcoal,
+        edgeColor: archEdge,
+        maxSeg: 3.0);
+    addWallSubdivided(worldCmds, 0, 0, hd + bt / 2, hw * 2 + bt * 2, 1.1, bt,
+        arena.wall,
+        topColor: amber,
+        altTopColor: charcoal,
+        edgeColor: archEdge,
+        maxSeg: 3.0);
+    addWallSubdivided(worldCmds, -hw - bt / 2, 0, 0, bt, 1.1, hd * 2, arena.wall,
+        topColor: amber,
+        altTopColor: charcoal,
+        edgeColor: archEdge,
+        maxSeg: 3.0);
+    addWallSubdivided(worldCmds, hw + bt / 2, 0, 0, bt, 1.1, hd * 2, arena.wall,
+        topColor: amber,
+        altTopColor: charcoal,
+        edgeColor: archEdge,
+        maxSeg: 3.0);
+
+    // Corner stadium floodlight poles + glowing lamps
+    for (final c in [
+      [-hw - 0.55, -hd - 0.55],
+      [hw + 0.55, -hd - 0.55],
+      [-hw - 0.55, hd + 0.55],
+      [hw + 0.55, hd + 0.55],
+    ]) {
+      addCylinder(worldCmds, c[0], 0, c[1], 0.24, 5.2, const Color(0xFF1F2A37),
+          segs: 10);
+      addBox(worldCmds, c[0], 5.1, c[1], 1.2, 0.58, 0.95,
+          const Color(0xFF283444),
+          topColor: preset.lampGlow,
+          edgeColor: archEdge,
+          emit: preset.lampAlpha > 0 ? 0.9 : 0.14);
+      if (preset.lampAlpha > 0) {
+        final gp = cam.project(_Vec3(c[0], 5.25, c[1]));
+        if (gp != null) {
+          worldCmds.add(_DrawCmd(gp.z - 0.5, (cv) {
+            cv.drawCircle(
+              Offset(gp.x, gp.y),
+              68,
+              Paint()
+                ..shader = RadialGradient(
+                  colors: [
+                    preset.lampGlow.withValues(alpha: preset.lampAlpha * 0.65),
+                    const Color(0x00000000),
+                  ],
+                ).createShader(
+                    Rect.fromCircle(center: Offset(gp.x, gp.y), radius: 68)),
+            );
+          }));
+        }
+      }
+    }
+
+    // Subdivided Interior 3D Cover Walls with cream caps & glowing base strips
+    for (final w in arena.walls) {
+      addWallSubdivided(
+        worldCmds,
+        w.x,
+        0,
+        w.z,
+        w.w,
+        w.h,
+        w.d,
+        arena.wall,
+        topColor: const Color(0xFFF7F3EB),
+        stripColor: arena.accent,
+        edgeColor: archEdge,
+        maxSeg: 3.8,
+      );
+    }
+
+    // 3D Pinball Bumpers (solid cylinders + rounded dome caps!)
+    for (final bp in arena.bumpers) {
+      addCylinder(
+        worldCmds,
+        bp.x,
+        0,
+        bp.z,
+        bp.r,
+        1.18,
+        const Color(0xFFF4A623),
+        topColor: const Color(0xFFFFC852),
+        bandColor: const Color(0xFF1E2733),
+        segs: 16,
+        emit: preset.id == 'night' ? 0.35 : 0.08,
+      );
+      addDome(
+        worldCmds,
+        bp.x,
+        1.18,
+        bp.z,
+        bp.r * 0.86,
+        0.44,
+        const Color(0xFF1E2733),
+        segs: 12,
+        rings: 2,
+      );
+    }
+
+    // 3D Explosive Red & Gold Barrels
     for (final br in engine.barrels) {
       if (!br.alive) continue;
-      drawList.add(_DepthItem(br.z, () {
-        final base = p3(br.x, 0.02, br.z);
-        final top = p3(br.x, 1.4, br.z);
-        final rPx = br.r * scale;
-        canvas.drawOval(Rect.fromCenter(center: base.translate(4, 5), width: rPx * 2.1, height: rPx * 1.4), Paint()..color = preset.shadowColor);
-        canvas.drawOval(Rect.fromCenter(center: base, width: rPx * 2, height: rPx * 1.3), Paint()..color = const Color(0xFFB7241A));
-        canvas.drawRect(Rect.fromLTRB(base.dx - rPx, top.dy, base.dx + rPx, base.dy), Paint()..color = const Color(0xFFD93829));
-        canvas.drawRect(Rect.fromLTRB(base.dx - rPx, top.dy + (base.dy - top.dy) * 0.25, base.dx + rPx, top.dy + (base.dy - top.dy) * 0.38), Paint()..color = const Color(0xFFFFD166));
-        canvas.drawOval(Rect.fromCenter(center: top, width: rPx * 2, height: rPx * 1.3), Paint()..color = const Color(0xFF262F3B));
-      }));
+      addCylinder(
+        worldCmds,
+        br.x,
+        0,
+        br.z,
+        br.r,
+        1.48,
+        const Color(0xFFD93829),
+        topColor: const Color(0xFF262F3B),
+        bandColor: const Color(0xFFFFD166),
+        segs: 14,
+      );
     }
 
+    // 3D Rotating Spinner Beam
     for (final sp in arena.spinners) {
-      drawList.add(_DepthItem(sp.z, () {
-        final hl = sp.len / 2;
-        final cx = cos(engine.spinnerAngle) * hl;
-        final sz = sin(engine.spinnerAngle) * hl;
-        canvas.drawLine(p3(sp.x - cx, 0.7, sp.z - sz), p3(sp.x + cx, 0.7, sp.z + sz), Paint()..color = const Color(0xFFFF5A3C)..strokeWidth = sp.width * scale..strokeCap = StrokeCap.round);
-        canvas.drawCircle(p3(sp.x, 0.9, sp.z), 0.95 * scale, Paint()..color = const Color(0xFF1E2733));
-      }));
+      addCylinder(worldCmds, sp.x, 0, sp.z, 0.96, sp.h + 0.45,
+          const Color(0xFF1E2733),
+          topColor: const Color(0xFF334155), segs: 12);
+      addDome(worldCmds, sp.x, sp.h + 0.45, sp.z, 0.82, 0.42,
+          const Color(0xFFFF5A3C),
+          segs: 10, rings: 2, emit: preset.id == 'night' ? 0.3 : 0.05);
+      addRotatedBox(worldCmds, sp.x, sp.h * 0.35, sp.z, sp.len, sp.h * 0.55,
+          sp.width, engine.spinnerAngle, const Color(0xFFFF5A3C),
+          topColor: const Color(0xFFFF8668),
+          emit: preset.id == 'night' ? 0.38 : 0.1);
     }
 
+    // 3D Mines & Turrets
     for (final m in engine.mines) {
-      drawList.add(_DepthItem(m.z, () {
-        final pt = p3(m.x, 0.12, m.z);
-        canvas.drawOval(Rect.fromCenter(center: pt, width: scale * 1.1, height: scale * 0.8), Paint()..color = const Color(0xFF27272A));
-        if (sin(engine.time * 10) > 0) {
-          canvas.drawCircle(pt.translate(0, -3), scale * 0.22, Paint()..color = m.color);
-        }
-      }));
+      addCylinder(worldCmds, m.x, 0, m.z, 0.58, 0.26, const Color(0xFF27272A),
+          topColor: const Color(0xFF3F3F46), segs: 10);
+      if (sin(engine.time * 10) > 0) {
+        addBox(worldCmds, m.x, 0.26, m.z, 0.28, 0.22, 0.28, m.color, emit: 0.9);
+      }
+    }
+    for (final t in engine.turrets) {
+      addCylinder(worldCmds, t.x, 0, t.z, 0.65, 0.56, const Color(0xFF1E293B),
+          segs: 12);
+      addRotatedBox(worldCmds, t.x, 0.56, t.z, 0.66, 0.48, 0.66, -t.angle,
+          t.color,
+          emit: 0.2);
+      addRotatedBox(
+          worldCmds,
+          t.x + sin(t.angle) * 0.64,
+          0.72,
+          t.z + cos(t.angle) * 0.64,
+          0.16,
+          0.16,
+          0.82,
+          -t.angle,
+          const Color(0xFFF1F5F9));
     }
 
-    for (final t in engine.turrets) {
-      drawList.add(_DepthItem(t.z, () {
-        final pt = p3(t.x, 0.45, t.z);
-        canvas.drawCircle(pt, scale * 0.6, Paint()..color = const Color(0xFF1E293B));
-        canvas.drawCircle(pt.translate(0, -4), scale * 0.42, Paint()..color = t.color);
-        final tip = p3(t.x + sin(t.angle) * 1.0, 0.7, t.z + cos(t.angle) * 1.0);
-        canvas.drawLine(pt.translate(0, -4), tip, Paint()..color = Colors.white..strokeWidth = 3.5);
-      }));
+    // 3D Volumetric Mech Bots (ZERO wireframe/triangle lines!)
+    void addBot3D(
+      double bx,
+      double by,
+      double bz,
+      double ax,
+      double az,
+      Color col,
+      double s,
+      bool aegis,
+      int shields,
+      double shieldAngle,
+      double recoil,
+      bool cloaked,
+      bool isLocal,
+      double walkPhase,
+    ) {
+      final alpha = cloaked ? (isLocal ? 0.46 : 0.18) : 1.0;
+      final bc = col.withValues(alpha: alpha);
+      final dark = const Color(0xFF1B2430).withValues(alpha: alpha);
+      final cream = const Color(0xFFF7F4EC).withValues(alpha: alpha);
+      final yaw = atan2(ax, az);
+      final cosY = cos(yaw), sinY = sin(yaw);
+      _Vec3 loc(double lx, double ly, double lz) => _Vec3(
+            bx + lx * cosY + lz * sinY,
+            by + ly,
+            bz - lx * sinY + lz * cosY,
+          );
+
+      drawFloorDiscShadow(bx, bz, 0.92 * s, 1.9 * s);
+
+      // Ground team ring
+      final ringPts = <Offset>[];
+      for (var i = 0; i < 20; i++) {
+        final a = (i / 20) * pi * 2;
+        final p = cam.project(
+            _Vec3(bx + cos(a) * 1.08 * s, 0.04, bz + sin(a) * 1.08 * s));
+        if (p != null) ringPts.add(Offset(p.x, p.y));
+      }
+      if (ringPts.length > 2) {
+        canvas.drawPath(
+          Path()..addPolygon(ringPts, true),
+          Paint()
+            ..color = col.withValues(alpha: 0.78 * alpha)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.8,
+        );
+      }
+
+      // Subtle local 3D floor aim sightline
+      if (isLocal) {
+        final pStart = cam.project(_Vec3(bx, 0.85, bz));
+        final pEnd = cam.project(_Vec3(bx + ax * 6.8, 0.85, bz + az * 6.8));
+        if (pStart != null && pEnd != null) {
+          canvas.drawLine(
+            Offset(pStart.x, pStart.y),
+            Offset(pEnd.x, pEnd.y),
+            Paint()
+              ..color = col.withValues(alpha: 0.36)
+              ..strokeWidth = 2.6,
+          );
+        }
+      }
+
+      final bob = sin(walkPhase).abs() * 0.14;
+      // 3D Feet
+      final stride = sin(walkPhase) * 0.24 * s;
+      final f1 = loc(-0.3 * s, 0, stride);
+      final f2 = loc(0.3 * s, 0, -stride);
+      addRotatedBox(
+          worldCmds, f1.x, by, f1.z, 0.36 * s, 0.3 * s, 0.56 * s, -yaw, dark);
+      addRotatedBox(
+          worldCmds, f2.x, by, f2.z, 0.36 * s, 0.3 * s, 0.56 * s, -yaw, dark);
+
+      // Chunky 3D Torso Cylinder + Rounded Dome Head (smooth volumetric!)
+      addCylinder(worldCmds, bx, by + bob + 0.24 * s, bz, 0.64 * s, 1.05 * s,
+          bc,
+          topColor: bc, segs: 12, specPow: 0.2);
+      addDome(worldCmds, bx, by + bob + 1.29 * s, bz, 0.63 * s, 0.44 * s, bc,
+          segs: 12, rings: 3, specPow: 0.28);
+
+      // Rear Jetpack / Thruster Pack (gives awesome 3D silhouette from behind!)
+      final jp = loc(0, 0, -0.62 * s);
+      addRotatedBox(worldCmds, jp.x, by + bob + 0.52 * s, jp.z, 0.72 * s,
+          0.68 * s, 0.34 * s, -yaw, dark);
+      final jetCore = loc(0, 0, -0.8 * s);
+      addRotatedBox(worldCmds, jetCore.x, by + bob + 0.66 * s, jetCore.z,
+          0.32 * s, 0.32 * s, 0.12 * s, -yaw, const Color(0xFF38BDF8),
+          emit: 0.7);
+
+      // Shoulder pauldrons
+      final shL = loc(-0.74 * s, 0, 0);
+      final shR = loc(0.74 * s, 0, 0);
+      addRotatedBox(worldCmds, shL.x, by + bob + 0.98 * s, shL.z, 0.36 * s,
+          0.38 * s, 0.54 * s, -yaw, cream);
+      addRotatedBox(worldCmds, shR.x, by + bob + 0.98 * s, shR.z, 0.36 * s,
+          0.38 * s, 0.54 * s, -yaw, cream);
+
+      // 3D Visor Plate + glowing white eyes (oriented along bot aim)
+      final vz = loc(0, 0, 0.58 * s);
+      addRotatedBox(worldCmds, vz.x, by + bob + 0.96 * s, vz.z, 0.86 * s,
+          0.34 * s, 0.28 * s, -yaw, dark);
+      final eL = loc(-0.2 * s, 0, 0.73 * s);
+      final eR = loc(0.2 * s, 0, 0.73 * s);
+      addRotatedBox(worldCmds, eL.x, by + bob + 1.08 * s, eL.z, 0.16 * s,
+          0.11 * s, 0.08 * s, -yaw, Colors.white.withValues(alpha: alpha),
+          emit: 0.95);
+      addRotatedBox(worldCmds, eR.x, by + bob + 1.08 * s, eR.z, 0.16 * s,
+          0.11 * s, 0.08 * s, -yaw, Colors.white.withValues(alpha: alpha),
+          emit: 0.95);
+
+      // 3D Crest Antenna + glowing yellow bulb
+      addCylinder(worldCmds, bx, by + bob + 1.66 * s, bz, 0.07 * s, 0.42 * s,
+          dark,
+          segs: 6);
+      addBox(worldCmds, bx, by + bob + 2.04 * s, bz, 0.24 * s, 0.24 * s,
+          0.24 * s, const Color(0xFFFFD166),
+          emit: 0.72);
+
+      // 3D Articulated Gun Arm + Barrel + Muzzle Flash
+      final gb = loc(0.7 * s, 0, (0.42 - recoil * 0.24) * s);
+      final brl = loc(0.7 * s, 0, (1.0 - recoil * 0.24) * s);
+      addRotatedBox(worldCmds, gb.x, by + bob + 0.72 * s, gb.z, 0.36 * s,
+          0.34 * s, 0.92 * s, -yaw, dark);
+      addRotatedBox(worldCmds, brl.x, by + bob + 0.78 * s, brl.z, 0.22 * s,
+          0.22 * s, 0.58 * s, -yaw, cream);
+      if (recoil > 0.25) {
+        final mf = cam.project(loc(0.7 * s, bob + 0.9 * s, 1.42 * s));
+        if (mf != null) {
+          worldCmds.add(_DrawCmd(mf.z - 0.3, (cv) {
+            cv.drawCircle(
+              Offset(mf.x, mf.y),
+              (cam.focal / mf.z) * 0.45 * recoil,
+              Paint()..color = const Color(0xEEFFE57F),
+            );
+          }));
+        }
+      }
+
+      // Smooth Translucent Aegis Shell (no wireframe)
+      if (aegis) {
+        final center = cam.project(_Vec3(bx, by + bob + 1.05 * s, bz));
+        if (center != null) {
+          final rrPx = (cam.focal / center.z) * 1.2 * s;
+          worldCmds.add(_DrawCmd(center.z - 0.4, (cv) {
+            cv.drawCircle(Offset(center.x, center.y), rrPx,
+                Paint()..color = const Color(0x2E10B981));
+            cv.drawCircle(
+              Offset(center.x, center.y),
+              rrPx,
+              Paint()
+                ..color = const Color(0xAA10B981)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 2.0,
+            );
+          }));
+        }
+      }
+
+      // True 3D Orbiting Shield Plates
+      for (var i = 0; i < shields; i++) {
+        final a = shieldAngle + (i / shields) * pi * 2;
+        final sx = bx + cos(a) * 1.5 * s;
+        final sz = bz + sin(a) * 1.5 * s;
+        addRotatedBox(worldCmds, sx, by + bob + 0.62 * s, sz, 0.2 * s, 0.9 * s,
+            0.84 * s, a, const Color(0xDD2DD4BF),
+            emit: 0.35);
+      }
     }
 
     for (final d in engine.decoys) {
-      drawList.add(_DepthItem(d.z, () => _drawBot(canvas, p3, scale, d.x, 0, d.z, 0, 1, d.color, 1, false, 0, 0, 0, true, false, preset)));
+      addBot3D(d.x, 0, d.z, 0, 1, d.color, 1, false, 0, 0, 0, true, false,
+          engine.time * 2);
     }
-
     for (final p in engine.players) {
       if (!p.alive) continue;
-      final isLocal = (engine.mode == 'public_client' || engine.mode == 'net_client')
-          ? p.id == engine.localNetId
-          : p.control == 'local';
-      drawList.add(_DepthItem(p.z, () {
-        final s = p.stats.bodyScale * (p.shrinkTimer > 0 ? 0.65 : 1.0);
-        _drawBot(
-          canvas, p3, scale,
-          p.x, p.y + (sin(p.walkPhase).abs() * 0.12), p.z,
-          p.aimX, p.aimZ,
-          p.hitFlash > 0 ? Colors.white : p.color,
-          s, p.aegis > 0, p.stats.orbitShields, p.shieldAngle, p.recoil,
-          p.cloakTimer > 0, isLocal, preset,
-        );
+      final isLocal =
+          (engine.mode == 'public_client' || engine.mode == 'net_client')
+              ? p.id == engine.localNetId
+              : p.control == 'local';
+      final s = p.stats.bodyScale * (p.shrinkTimer > 0 ? 0.65 : 1.0);
+      addBot3D(
+        p.x,
+        p.y,
+        p.z,
+        p.aimX,
+        p.aimZ,
+        p.hitFlash > 0 ? Colors.white : p.color,
+        s,
+        p.aegis > 0,
+        p.stats.orbitShields,
+        p.shieldAngle,
+        p.recoil,
+        p.cloakTimer > 0,
+        isLocal,
+        p.walkPhase,
+      );
+    }
+
+    // 3D Glowing Bullets with specular highlight
+    for (final b in engine.bullets) {
+      final p = cam.project(_Vec3(b.x, 0.96, b.z));
+      if (p == null) continue;
+      final rPx = max(2.8, (cam.focal / p.z) * 0.35 * b.scale);
+      worldCmds.add(_DrawCmd(p.z, (cv) {
+        cv.drawCircle(Offset(p.x, p.y), rPx * 1.65,
+            Paint()..color = b.color.withValues(alpha: 0.3));
+        cv.drawCircle(Offset(p.x, p.y), rPx, Paint()..color = b.color);
+        cv.drawCircle(Offset(p.x - rPx * 0.28, p.y - rPx * 0.28), rPx * 0.4,
+            Paint()..color = Colors.white70);
       }));
     }
 
-    drawList.sort((a, b) => a.z.compareTo(b.z));
-    for (final item in drawList) {
-      item.draw();
-    }
-
-    // Bottom hazard border rail drawn in front for crisp 3D depth
-    _drawBox3D(canvas, p3, 0, hd + bt / 2, hw * 2 + bt * 2, bt, 1.0, arena.wall, const Color(0xFFF4A623));
-
-    // Corner Stadium Floodlights
-    for (final c in [[-hw - 0.5, -hd - 0.5], [hw + 0.5, -hd - 0.5], [-hw - 0.5, hd + 0.5], [hw + 0.5, hd + 0.5]]) {
-      final base = p3(c[0], 0, c[1]);
-      final top = p3(c[0], 4.4, c[1]);
-      canvas.drawLine(base, top, Paint()..color = const Color(0xFF1E2733)..strokeWidth = 4.5);
-      if (preset.lampAlpha > 0) {
-        canvas.drawCircle(top, 38, Paint()..color = preset.lampGlow.withValues(alpha: preset.lampAlpha * 0.28));
-      }
-      canvas.drawCircle(top, 7, Paint()..color = preset.lampGlow);
-    }
-
-    // Beams & Lightning
-    for (final b in engine.beams) {
-      final alpha = (b.life / b.maxLife).clamp(0.0, 1.0);
-      canvas.drawLine(p3(b.x1, 0.9, b.z1), p3(b.x2, 0.9, b.z2), Paint()..color = b.color.withValues(alpha: alpha)..strokeWidth = b.width * scale..strokeCap = StrokeCap.round);
-    }
-
-    // Bullets
-    for (final b in engine.bullets) {
-      final pt = p3(b.x, 0.95, b.z);
-      final r = 0.34 * b.scale * scale;
-      canvas.drawCircle(pt, r * 1.45, Paint()..color = b.color.withValues(alpha: 0.3));
-      canvas.drawCircle(pt, r, Paint()..color = b.color);
-      canvas.drawCircle(pt.translate(-r * 0.25, -r * 0.25), r * 0.38, Paint()..color = Colors.white70);
-    }
-
-    // Falling Meteors
+    // Falling 3D Sky Meteors
     for (final m in engine.meteors) {
-      final gPt = p3(m.x, 0.05, m.z);
-      final mPt = p3(m.x, m.y, m.z);
-      canvas.drawCircle(gPt, scale * 2.2, Paint()..color = const Color(0x55EA580C)..style = PaintingStyle.stroke..strokeWidth = 3);
-      canvas.drawCircle(mPt, scale * 1.15, Paint()..color = const Color(0xFFFF6B2B));
+      final gp = cam.project(_Vec3(m.x, 0.05, m.z));
+      final mp = cam.project(_Vec3(m.x, m.y, m.z));
+      if (gp != null && mp != null) {
+        worldCmds.add(_DrawCmd(mp.z, (cv) {
+          cv.drawCircle(
+            Offset(gp.x, gp.y),
+            (cam.focal / gp.z) * 2.2,
+            Paint()
+              ..color = const Color(0x77EA580C)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3,
+          );
+          cv.drawCircle(Offset(mp.x, mp.y), (cam.focal / mp.z) * 1.2,
+              Paint()..color = const Color(0xFFFF6B2B));
+          cv.drawCircle(
+              Offset(mp.x - 4, mp.y - 4),
+              (cam.focal / mp.z) * 0.45,
+              Paint()..color = const Color(0xFFFFE57F));
+        }));
+      }
     }
 
-    // Particles
+    // Beams & Chain Lightning
+    for (final b in engine.beams) {
+      final p1 = cam.project(_Vec3(b.x1, 0.95, b.z1));
+      final p2 = cam.project(_Vec3(b.x2, 0.95, b.z2));
+      if (p1 != null && p2 != null) {
+        final alpha = (b.life / b.maxLife).clamp(0.0, 1.0);
+        worldCmds.add(_DrawCmd(min(p1.z, p2.z), (cv) {
+          cv.drawLine(
+            Offset(p1.x, p1.y),
+            Offset(p2.x, p2.y),
+            Paint()
+              ..color = b.color.withValues(alpha: alpha)
+              ..strokeWidth = (cam.focal / p1.z) * b.width
+              ..strokeCap = StrokeCap.round,
+          );
+        }));
+      }
+    }
+
+    // 3D Particles
     for (final pt in engine.particles) {
-      final pos = p3(pt.x, pt.y, pt.z);
-      final s = max(1.5, (pt.life / pt.maxLife) * 0.28 * scale);
-      canvas.drawRect(Rect.fromCenter(center: pos, width: s, height: s), Paint()..color = pt.color);
+      final p = cam.project(_Vec3(pt.x, pt.y, pt.z));
+      if (p == null) continue;
+      final sPx = max(1.8, (cam.focal / p.z) * (pt.life / pt.maxLife) * 0.3);
+      worldCmds.add(_DrawCmd(p.z, (cv) {
+        cv.drawRect(
+            Rect.fromCenter(
+                center: Offset(p.x, p.y), width: sPx, height: sPx),
+            Paint()..color = pt.color);
+      }));
     }
 
-    // Floating Damage / Event Text
+    // Render all 3D geometry strictly far -> near
+    worldCmds.sort((a, b) => b.depth.compareTo(a.depth));
+    for (final cmd in worldCmds) {
+      cmd.draw(canvas);
+    }
+
+    // 6. Floating Damage / Event Text
     for (final f in engine.floats) {
-      final pos = p3(f.x, f.y, f.z);
+      final p = cam.project(_Vec3(f.x, f.y, f.z));
+      if (p == null) continue;
       final alpha = (f.life / f.maxLife).clamp(0.0, 1.0);
       final tp = TextPainter(
         text: TextSpan(
@@ -311,125 +1392,19 @@ class ArenaPainter extends CustomPainter {
             color: f.color.withValues(alpha: alpha),
             fontSize: f.crit ? 19 : 14,
             fontWeight: FontWeight.w800,
-            shadows: const [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1.5))],
+            shadows: const [
+              Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1.5))
+            ],
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+      tp.paint(canvas, Offset(p.x - tp.width / 2, p.y - tp.height / 2));
     }
-  }
-
-  void _drawBox3D(Canvas canvas, Offset Function(double, double, double) p3, double x, double z, double w, double d, double h, Color side, Color top) {
-    final x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
-    final front = Path()..addPolygon([p3(x0, 0, z1), p3(x1, 0, z1), p3(x1, h, z1), p3(x0, h, z1)], true);
-    canvas.drawPath(front, Paint()..color = _darken(side, 0.22));
-    final cap = Path()..addPolygon([p3(x0, h, z0), p3(x1, h, z0), p3(x1, h, z1), p3(x0, h, z1)], true);
-    canvas.drawPath(cap, Paint()..color = top);
-    final edge = Path()..addPolygon([p3(x0, h, z0), p3(x1, h, z0), p3(x1, h, z1), p3(x0, h, z1)], true);
-    canvas.drawPath(edge, Paint()..color = Colors.white24..style = PaintingStyle.stroke..strokeWidth = 1.0);
-  }
-
-  void _drawBot(
-    Canvas canvas, Offset Function(double, double, double) p3, double scale,
-    double x, double y, double z, double ax, double az, Color color,
-    double size, bool aegis, int shields, double shieldAngle, double recoil,
-    bool cloaked, bool isLocal, TimePreset preset,
-  ) {
-    final alpha = cloaked ? (isLocal ? 0.45 : 0.2) : 1.0;
-    final base = p3(x, 0.03, z);
-    final body = p3(x, y + 1.05 * size, z);
-    final r = 0.68 * size * scale;
-
-    // Ground ring & soft shadow
-    canvas.drawOval(Rect.fromCenter(center: base.translate(3, 4), width: r * 2.1, height: r * 1.4), Paint()..color = preset.shadowColor);
-    canvas.drawOval(
-      Rect.fromCenter(center: base, width: r * 2.35, height: r * 1.65),
-      Paint()..color = color.withValues(alpha: 0.72 * alpha)..style = PaintingStyle.stroke..strokeWidth = 2.6,
-    );
-
-    // Subtle aim sightline for local player
-    if (isLocal) {
-      canvas.drawLine(p3(x, 0.85, z), p3(x + ax * 6.5, 0.85, z + az * 6.5), Paint()..color = color.withValues(alpha: 0.36)..strokeWidth = 2.5);
-    }
-
-    // Gun arm + recoil
-    final gunTip = p3(x + ax * (1.55 - recoil * 0.3) * size, y + 0.95 * size, z + az * (1.55 - recoil * 0.3) * size);
-    canvas.drawLine(body, gunTip, Paint()..color = const Color(0xFF1E293B).withValues(alpha: alpha)..strokeWidth = 0.32 * scale * size..strokeCap = StrokeCap.round);
-    if (recoil > 0.3) {
-      canvas.drawCircle(gunTip, 0.34 * scale * recoil, Paint()..color = const Color(0xFFFFE57F));
-    }
-
-    // Smooth glossy capsule mech torso (NO triangle wireframe artifacts!)
-    final torsoRect = Rect.fromCenter(center: body, width: r * 1.85, height: r * 2.15);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(torsoRect, Radius.circular(r * 0.9)),
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(-0.35, -0.4),
-          radius: 1.0,
-          colors: [_lighten(color, 0.25).withValues(alpha: alpha), color.withValues(alpha: alpha), _darken(color, 0.28).withValues(alpha: alpha)],
-        ).createShader(torsoRect),
-    );
-
-    // Shoulder pads
-    canvas.drawCircle(body.translate(-r * 0.95, 0), r * 0.32, Paint()..color = const Color(0xFFF7F4EC).withValues(alpha: alpha));
-    canvas.drawCircle(body.translate(r * 0.95, 0), r * 0.32, Paint()..color = const Color(0xFFF7F4EC).withValues(alpha: alpha));
-
-    // Visor & expressive eyes
-    final visorCenter = body.translate(ax * r * 0.35, -r * 0.22 + az * r * 0.14);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromCenter(center: visorCenter, width: r * 1.18, height: r * 0.48), Radius.circular(r * 0.14)),
-      Paint()..color = const Color(0xFF141C26).withValues(alpha: alpha),
-    );
-    canvas.drawCircle(visorCenter.translate(-r * 0.26, 0), r * 0.12, Paint()..color = Colors.white.withValues(alpha: alpha));
-    canvas.drawCircle(visorCenter.translate(r * 0.26, 0), r * 0.12, Paint()..color = Colors.white.withValues(alpha: alpha));
-
-    // Crest antenna
-    final antTop = body.translate(0, -r * 1.35);
-    canvas.drawLine(body.translate(0, -r * 0.95), antTop, Paint()..color = const Color(0xFF1B2430)..strokeWidth = 2.5);
-    canvas.drawCircle(antTop, r * 0.18, Paint()..color = const Color(0xFFFFD166));
-
-    // Smooth Aegis energy bubble (no wireframe!)
-    if (aegis) {
-      canvas.drawCircle(body, r * 1.5, Paint()..color = const Color(0x3610B981));
-      canvas.drawCircle(body, r * 1.5, Paint()..color = const Color(0xAA10B981)..style = PaintingStyle.stroke..strokeWidth = 2.0);
-    }
-
-    // Orbiting Shields
-    for (var i = 0; i < shields; i++) {
-      final a = shieldAngle + (i / shields) * pi * 2;
-      final sp = p3(x + cos(a) * 1.48 * size, y + 1.0 * size, z + sin(a) * 1.48 * size);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromCenter(center: sp, width: scale * 0.55, height: scale * 0.72), const Radius.circular(4)),
-        Paint()..color = const Color(0xDD2DD4BF),
-      );
-    }
-  }
-
-  Color _darken(Color c, double amt) {
-    final h = HSLColor.fromColor(c);
-    return h.withLightness((h.lightness - amt).clamp(0.0, 1.0)).toColor();
-  }
-
-  Color _lighten(Color c, double amt) {
-    final h = HSLColor.fromColor(c);
-    return h.withLightness((h.lightness + amt).clamp(0.0, 1.0)).toColor();
-  }
-
-  Color _tint(Color c, double factor) {
-    final hsl = HSLColor.fromColor(c);
-    return hsl.withLightness((hsl.lightness * factor).clamp(0.08, 0.98)).toColor();
   }
 
   @override
   bool shouldRepaint(covariant ArenaPainter oldDelegate) => true;
-}
-
-class _DepthItem {
-  final double z;
-  final void Function() draw;
-  _DepthItem(this.z, this.draw);
 }
 
 class RadarPainter extends CustomPainter {
@@ -438,15 +1413,28 @@ class RadarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(8)), Paint()..color = const Color(0xCC0D1520));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(8)),
+      Paint()..color = const Color(0xCC0D1520),
+    );
     final hw = engine.arena.halfW, hd = engine.arena.halfD;
     for (final p in engine.players) {
       if (!p.alive || (p.cloakTimer > 0 && p.id != engine.localNetId)) continue;
       final rx = ((p.x + hw) / (hw * 2)) * (size.width - 10) + 5;
       final rz = ((p.z + hd) / (hd * 2)) * (size.height - 10) + 5;
       final isMe = p.id == engine.localNetId;
-      canvas.drawCircle(Offset(rx, rz), isMe ? 4.5 : 3.2, Paint()..color = p.color);
-      if (isMe) canvas.drawCircle(Offset(rx, rz), 4.5, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.4);
+      canvas.drawCircle(
+          Offset(rx, rz), isMe ? 4.5 : 3.2, Paint()..color = p.color);
+      if (isMe) {
+        canvas.drawCircle(
+          Offset(rx, rz),
+          4.5,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
     }
   }
 

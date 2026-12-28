@@ -265,20 +265,17 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   }
 
   void _updateDesktopAim(Offset pos, Size size) {
-    final arena = engine.arena;
-    final fitX = size.width / (arena.isBig ? 28.0 : (arena.halfW * 2.28));
-    final fitY = size.height / (arena.isBig ? 20.0 : (arena.halfD * 2.55));
-    final scale = min(fitX, fitY);
+    final hit = ArenaPainter.unprojectAim(engine, size, pos);
+    if (hit == null) return;
     final me = engine.players.where((p) => (engine.mode == 'public_client' || engine.mode == 'net_client') ? p.id == engine.localNetId : p.control == 'local').firstOrNull;
-    final bx = me != null ? me.x - engine.camX : 0.0;
-    final bz = me != null ? me.z - engine.camZ : 0.0;
-    final pScreen = Offset(size.width * 0.5 + bx * scale, size.height * 0.53 + bz * 0.78 * scale);
-    final dx = pos.dx - pScreen.dx;
-    final dy = (pos.dy - pScreen.dy) / 0.78;
-    final len = sqrt(dx * dx + dy * dy);
-    if (len > 4) {
+    final px = me != null ? me.x : 0.0;
+    final pz = me != null ? me.z : 0.0;
+    final dx = hit.dx - px;
+    final dz = hit.dy - pz;
+    final len = sqrt(dx * dx + dz * dz);
+    if (len > 0.1) {
       engine.aimX = dx / len;
-      engine.aimY = dy / len;
+      engine.aimY = dz / len;
     }
   }
 
