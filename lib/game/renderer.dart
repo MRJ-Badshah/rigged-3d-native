@@ -73,36 +73,36 @@ class _Cam3D {
     final shakeX = sin(engine.time * 61) * engine.shake * 0.9;
     final shakeY = cos(engine.time * 53) * engine.shake * 0.6;
     if (engine.mode == 'demo' || engine.phase == 'menu') {
-      final a = engine.time * 0.21;
+      final a = engine.time * 0.20;
       return _Cam3D(
-        pos: _Vec3(sin(a) * 32.5 + shakeX, 18.8 + shakeY, cos(a) * 32.5),
-        target: const _Vec3(0, 0.8, 0),
+        pos: _Vec3(sin(a) * 33.5 + shakeX, 20.5 + shakeY, cos(a) * 33.5),
+        target: const _Vec3(0, 0.4, 0),
         width: size.width,
         height: size.height,
-        fovDeg: 44,
+        fovDeg: 40,
       );
     }
     if (engine.mode == 'public_client') {
       return _Cam3D(
-        pos: _Vec3(engine.camX + shakeX, 21.0 + shakeY, engine.camZ + 25.0),
-        target: _Vec3(engine.camX, 0.5, engine.camZ),
+        pos: _Vec3(engine.camX + shakeX, 23.0 + shakeY, engine.camZ + 22.5),
+        target: _Vec3(engine.camX, 0.3, engine.camZ),
         width: size.width,
         height: size.height,
-        fovDeg: 45,
+        fovDeg: 42,
       );
     }
     final aspect = size.width / max(1, size.height);
     final distScale = aspect < 1.35 ? 1.24 : 1.0;
     return _Cam3D(
       pos: _Vec3(
-        engine.camX * 0.35 + shakeX,
-        22.8 * distScale + shakeY,
-        engine.camZ * 0.35 + 31.2 * distScale,
+        engine.camX * 0.30 + shakeX,
+        27.8 * distScale + shakeY,
+        engine.camZ * 0.30 + 30.4 * distScale,
       ),
-      target: _Vec3(engine.camX * 0.2, 0.3, engine.camZ * 0.2),
+      target: _Vec3(engine.camX * 0.16, 0.2, engine.camZ * 0.16),
       width: size.width,
       height: size.height,
-      fovDeg: 44,
+      fovDeg: 40,
     );
   }
 }
@@ -120,7 +120,7 @@ class ArenaPainter extends CustomPainter {
   static _Vec3 _sunDirFor(String tod) {
     if (tod == 'evening') return const _Vec3(-0.78, 0.44, 0.44).norm();
     if (tod == 'night') return const _Vec3(0.45, 0.78, -0.42).norm();
-    return const _Vec3(0.56, 0.72, 0.40).norm();
+    return const _Vec3(0.48, 0.78, 0.40).norm();
   }
 
   static Color _shadeColor(
@@ -133,18 +133,18 @@ class ArenaPainter extends CustomPainter {
   }) {
     final ndl = max(0.0, normal.dot(sunDir));
     final hemi = 0.5 + 0.5 * normal.y;
-    // Balanced 3-tone lighting so dark walls still show left/front/right separation.
+    // Calibrated to Web Three.js exposure so matte stone tiles & dark walls stay rich.
     final ambBase = preset.id == 'night'
-        ? 0.34
+        ? 0.28
         : preset.id == 'evening'
-            ? 0.40
-            : 0.48;
+            ? 0.36
+            : 0.38;
     final sunStrength = preset.id == 'night'
-        ? 0.58
+        ? 0.48
         : preset.id == 'evening'
-            ? 0.78
-            : 0.72;
-    final skyFill = (normal.x < 0 ? 0.1 : 0.0) + hemi * 0.2;
+            ? 0.64
+            : 0.50;
+    final skyFill = (normal.x < 0 ? 0.08 : 0.0) + hemi * 0.14;
     var light = ambBase + skyFill + ndl * sunStrength + emit;
     if (specPow > 0 && ndl > 0.65) {
       light += pow((ndl - 0.65) / 0.35, 2.0) * specPow;
@@ -153,8 +153,8 @@ class ArenaPainter extends CustomPainter {
     if (preset.id == 'evening') {
       return Color.from(
         alpha: base.a,
-        red: (base.r * light * 1.09).clamp(0.0, 1.0),
-        green: (base.g * light * 0.92).clamp(0.0, 1.0),
+        red: (base.r * light * 1.07).clamp(0.0, 1.0),
+        green: (base.g * light * 0.91).clamp(0.0, 1.0),
         blue: (base.b * light * 0.82).clamp(0.0, 1.0),
       );
     }
@@ -163,7 +163,7 @@ class ArenaPainter extends CustomPainter {
         alpha: base.a,
         red: (base.r * light * 0.84).clamp(0.0, 1.0),
         green: (base.g * light * 0.94).clamp(0.0, 1.0),
-        blue: (base.b * light * 1.18).clamp(0.0, 1.0),
+        blue: (base.b * light * 1.16).clamp(0.0, 1.0),
       );
     }
     return Color.from(
@@ -316,10 +316,6 @@ class ArenaPainter extends CustomPainter {
       }));
     }
 
-    final archEdge = preset.id == 'night'
-        ? const Color(0x33050911)
-        : const Color(0x28101824);
-
     void addBox(
       List<_DrawCmd> list,
       double cx,
@@ -396,8 +392,9 @@ class ArenaPainter extends CustomPainter {
       }
 
       if (stripColor != null) {
-        final sy0 = y0 + 0.14, sy1 = y0 + 0.34, o = 0.035;
-        final se = preset.id == 'night' ? 0.65 : 0.16;
+        final sy0 = y0 + 0.14, sy1 = y0 + 0.30, o = 0.04;
+        final se = preset.id == 'night' ? 0.65 : 0.22;
+        final sb = depthBias - 0.85;
         if (drawFront) {
           addQuad(
             list,
@@ -407,7 +404,7 @@ class ArenaPainter extends CustomPainter {
             _Vec3(cx - hx - o, sy1, cz + hz + o),
             stripColor,
             emit: se,
-            depthBias: depthBias - 0.05,
+            depthBias: sb,
             strokeWidth: 0.4,
           );
         }
@@ -420,7 +417,7 @@ class ArenaPainter extends CustomPainter {
             _Vec3(cx + hx + o, sy1, cz - hz - o),
             stripColor,
             emit: se,
-            depthBias: depthBias - 0.05,
+            depthBias: sb,
             strokeWidth: 0.4,
           );
         }
@@ -433,7 +430,7 @@ class ArenaPainter extends CustomPainter {
             _Vec3(cx + hx + o, sy1, cz + hz + o),
             stripColor,
             emit: se,
-            depthBias: depthBias - 0.05,
+            depthBias: sb,
             strokeWidth: 0.4,
           );
         }
@@ -446,7 +443,7 @@ class ArenaPainter extends CustomPainter {
             _Vec3(cx - hx - o, sy1, cz - hz - o),
             stripColor,
             emit: se,
-            depthBias: depthBias - 0.05,
+            depthBias: sb,
             strokeWidth: 0.4,
           );
         }
@@ -710,12 +707,12 @@ class ArenaPainter extends CustomPainter {
       }));
     }
 
-    // 2. Distant Floating 3D Sky Monolith Pylons with glowing top beacons!
+    // 2. Distant Floating 3D Sky Monolith Pylons (clean matte Web style)
     final pylonColor = preset.id == 'night'
         ? const Color(0xFF1A2840)
         : preset.id == 'evening'
-            ? const Color(0xFF563B4D)
-            : const Color(0xFFC9D8E6);
+            ? const Color(0xFF5D4351)
+            : const Color(0xFFCDE0EE);
     final sd = arena.isBig ? 1.85 : 1.0;
     final pylons = [
       [-26.0, -14.0, -20.0, 4.4, 23.0],
@@ -725,19 +722,16 @@ class ArenaPainter extends CustomPainter {
       [0.0, -18.0, -32.0, 10.0, 17.0],
     ];
     for (final py in pylons) {
-      final bob = sin(engine.time * 0.45 + py[0] * 0.1) * 0.45;
       addBox(
         bgCmds,
         py[0] * sd,
-        py[1] + bob,
+        py[1],
         py[2] * sd,
         py[3] * sd,
         py[4],
         py[3] * sd,
         pylonColor,
-        topColor: arena.accent.withValues(alpha: 0.85),
-        emit: preset.id == 'night' ? 0.15 : 0.0,
-        edgeColor: archEdge,
+        topColor: pylonColor,
       );
     }
     bgCmds.sort((a, b) => b.depth.compareTo(a.depth));
@@ -751,42 +745,39 @@ class ArenaPainter extends CustomPainter {
     addBox(
       slabCmds,
       0,
-      -4.8,
+      -4.6,
       0,
-      hw * 2 - 2.6,
-      2.3,
-      hd * 2 - 2.6,
-      const Color(0xFF121B26),
-      edgeColor: const Color(0x33000000),
+      hw * 2 - 2.4,
+      2.1,
+      hd * 2 - 2.4,
+      const Color(0xFF101822),
     );
     addBox(
       slabCmds,
       0,
       -2.55,
       0,
-      hw * 2 + 1.6,
+      hw * 2 + 1.5,
       2.55,
-      hd * 2 + 1.6,
+      hd * 2 + 1.5,
       arena.wall,
       topColor: arena.floorA,
-      stripColor: arena.accent,
-      edgeColor: archEdge,
     );
     slabCmds.sort((a, b) => b.depth.compareTo(a.depth));
     for (final cmd in slabCmds) {
       cmd.draw(canvas);
     }
 
-    // 4. Playable Perspective Checkerboard Tile Floor
+    // 4. Playable Perspective Checkerboard Tile Floor (soft matte Web look)
     final txCount = max(8, (hw * 2 / 2.6).round());
     final tzCount = max(6, (hd * 2 / 2.6).round());
     final tw = (hw * 2) / txCount, td = (hd * 2) / tzCount;
     final fa = _shadeColor(arena.floorA, const _Vec3(0, 1, 0), sunDir, preset);
     final fb = _shadeColor(arena.floorB, const _Vec3(0, 1, 0), sunDir, preset);
     final gridLinePaint = Paint()
-      ..color = Colors.black.withValues(alpha: preset.id == 'night' ? 0.16 : 0.06)
+      ..color = Colors.black.withValues(alpha: preset.id == 'night' ? 0.08 : 0.035)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7;
+      ..strokeWidth = 0.6;
     final tileFill = Paint();
     for (var iz = 0; iz < tzCount; iz++) {
       for (var ix = 0; ix < txCount; ix++) {
@@ -974,46 +965,102 @@ class ArenaPainter extends CustomPainter {
     }
 
     // 5. All 3D Objects submitted into unified depth buffer (far -> near)
-    // Subdivided hazard-striped border rails!
+    // Continuous amber hazard rails with Web-matched diagonal dark stripes!
     const bt = 0.88;
     const amber = Color(0xFFF4A623);
-    const charcoal = Color(0xFF1F2A37);
-    addWallSubdivided(worldCmds, 0, 0, -hd - bt / 2, hw * 2 + bt * 2, 1.1, bt,
-        arena.wall,
-        topColor: amber,
-        altTopColor: charcoal,
-        edgeColor: archEdge,
-        maxSeg: 3.0);
-    addWallSubdivided(worldCmds, 0, 0, hd + bt / 2, hw * 2 + bt * 2, 1.1, bt,
-        arena.wall,
-        topColor: amber,
-        altTopColor: charcoal,
-        edgeColor: archEdge,
-        maxSeg: 3.0);
-    addWallSubdivided(worldCmds, -hw - bt / 2, 0, 0, bt, 1.1, hd * 2, arena.wall,
-        topColor: amber,
-        altTopColor: charcoal,
-        edgeColor: archEdge,
-        maxSeg: 3.0);
-    addWallSubdivided(worldCmds, hw + bt / 2, 0, 0, bt, 1.1, hd * 2, arena.wall,
-        topColor: amber,
-        altTopColor: charcoal,
-        edgeColor: archEdge,
-        maxSeg: 3.0);
+    const stripeDark = Color(0xFF1E2733);
+    const railH = 1.1;
 
-    // Corner stadium floodlight poles + glowing lamps
+    void addHazardRailX(double zCenter, double totalW) {
+      addWallSubdivided(
+        worldCmds,
+        0,
+        0,
+        zCenter,
+        totalW,
+        railH,
+        bt,
+        arena.wall,
+        topColor: amber,
+        maxSeg: 4.5,
+      );
+      // Perspective-projected diagonal charcoal stripes along the rail top
+      final z0 = zCenter - bt * 0.49;
+      final z1 = zCenter + bt * 0.49;
+      final startX = -totalW * 0.5;
+      final endX = totalW * 0.5;
+      for (var sx = startX; sx < endX; sx += 1.45) {
+        final a0 = sx.clamp(startX, endX);
+        final a1 = (sx + 0.62).clamp(startX, endX);
+        final b0 = (sx + 0.45).clamp(startX, endX);
+        final b1 = (sx + 1.07).clamp(startX, endX);
+        if (a1 - a0 < 0.05 || b1 - b0 < 0.05) continue;
+        addQuad(
+          worldCmds,
+          _Vec3(b0, railH + 0.015, z1),
+          _Vec3(b1, railH + 0.015, z1),
+          _Vec3(a1, railH + 0.015, z0),
+          _Vec3(a0, railH + 0.015, z0),
+          stripeDark,
+          depthBias: -0.05,
+          strokeWidth: 0.4,
+        );
+      }
+    }
+
+    void addHazardRailZ(double xCenter, double totalD) {
+      addWallSubdivided(
+        worldCmds,
+        xCenter,
+        0,
+        0,
+        bt,
+        railH,
+        totalD,
+        arena.wall,
+        topColor: amber,
+        maxSeg: 4.5,
+      );
+      final x0 = xCenter - bt * 0.49;
+      final x1 = xCenter + bt * 0.49;
+      final startZ = -totalD * 0.5;
+      final endZ = totalD * 0.5;
+      for (var sz = startZ; sz < endZ; sz += 1.45) {
+        final a0 = sz.clamp(startZ, endZ);
+        final a1 = (sz + 0.62).clamp(startZ, endZ);
+        final b0 = (sz + 0.45).clamp(startZ, endZ);
+        final b1 = (sz + 1.07).clamp(startZ, endZ);
+        if (a1 - a0 < 0.05 || b1 - b0 < 0.05) continue;
+        addQuad(
+          worldCmds,
+          _Vec3(x0, railH + 0.015, b1),
+          _Vec3(x1, railH + 0.015, a1),
+          _Vec3(x1, railH + 0.015, a0),
+          _Vec3(x0, railH + 0.015, b0),
+          stripeDark,
+          depthBias: -0.05,
+          strokeWidth: 0.4,
+        );
+      }
+    }
+
+    addHazardRailX(-hd - bt / 2, hw * 2 + bt * 2);
+    addHazardRailX(hd + bt / 2, hw * 2 + bt * 2);
+    addHazardRailZ(-hw - bt / 2, hd * 2);
+    addHazardRailZ(hw + bt / 2, hd * 2);
+
+    // Corner stadium floodlight poles + warm matte cream lamps
     for (final c in [
       [-hw - 0.55, -hd - 0.55],
       [hw + 0.55, -hd - 0.55],
       [-hw - 0.55, hd + 0.55],
       [hw + 0.55, hd + 0.55],
     ]) {
-      addCylinder(worldCmds, c[0], 0, c[1], 0.24, 5.2, const Color(0xFF1F2A37),
+      addCylinder(worldCmds, c[0], 0, c[1], 0.22, 5.2, const Color(0xFF1A2330),
           segs: 10);
-      addBox(worldCmds, c[0], 5.1, c[1], 1.2, 0.58, 0.95,
+      addBox(worldCmds, c[0], 5.1, c[1], 1.15, 0.55, 0.9,
           const Color(0xFF283444),
-          topColor: preset.lampGlow,
-          edgeColor: archEdge,
+          topColor: preset.id == 'day' ? const Color(0xFFF5F0E6) : preset.lampGlow,
           emit: preset.lampAlpha > 0 ? 0.9 : 0.14);
       if (preset.lampAlpha > 0) {
         final gp = cam.project(_Vec3(c[0], 5.25, c[1]));
@@ -1036,9 +1083,9 @@ class ArenaPainter extends CustomPainter {
       }
     }
 
-    // Subdivided Interior 3D Cover Walls with cream caps & glowing base strips
+    // Sleek monolithic interior 3D cover walls (zero top-cap seam splits!)
     for (final w in arena.walls) {
-      addWallSubdivided(
+      addBox(
         worldCmds,
         w.x,
         0,
@@ -1047,10 +1094,9 @@ class ArenaPainter extends CustomPainter {
         w.h,
         w.d,
         arena.wall,
-        topColor: const Color(0xFFF7F3EB),
+        topColor: const Color(0xFFEBE6DC),
         stripColor: arena.accent,
-        edgeColor: archEdge,
-        maxSeg: 3.8,
+        strokeWidth: 0.7,
       );
     }
 

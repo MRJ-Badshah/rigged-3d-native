@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -370,21 +371,49 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
     );
   }
 
+  Widget _glassBox({
+    required Widget child,
+    double radius = 26,
+    double blur = 14,
+    Color? color,
+    Color? borderColor,
+    double borderWidth = 1.5,
+    EdgeInsetsGeometry? padding,
+    List<BoxShadow>? boxShadow,
+  }) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: color ?? _panelBg,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: borderColor ?? _line, width: borderWidth),
+            boxShadow: boxShadow,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Widget _buildUtilityBar(bool inGame) {
     return Positioned(
-      top: 10,
-      right: 12,
+      top: 14,
+      right: 14,
       child: Row(
         children: [
           _utilBtn(engine.timeOfDay.toUpperCase(), _cycleTod, mono: true),
-          const SizedBox(width: 6),
-          _utilBtn(darkUi ? '☀' : '🌙', () => setState(() => darkUi = !darkUi)),
+          const SizedBox(width: 7),
+          _utilBtn(darkUi ? '☀' : '☾', () => setState(() => darkUi = !darkUi)),
           if (inGame && engine.canPause) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             _utilBtn(engine.paused ? '▶' : '⏸', () => engine.togglePause()),
           ],
           if (inGame) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             _utilBtn('≡', _returnToMenu),
           ],
         ],
@@ -395,34 +424,75 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   Widget _utilBtn(String label, VoidCallback onTap, {bool mono = false}) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        height: 36,
-        padding: EdgeInsets.symmetric(horizontal: mono ? 10 : 11),
-        decoration: BoxDecoration(
-          color: const Color(0xBB10161F),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.white24),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 40),
+            height: 40,
+            padding: EdgeInsets.symmetric(horizontal: mono ? 11 : 12),
+            decoration: BoxDecoration(
+              color: const Color(0xB810161F),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0x38FFFFFF), width: 1.4),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: const Color(0xFFFAF7F1),
+                fontWeight: FontWeight.w800,
+                fontSize: mono ? 10.5 : 15,
+                letterSpacing: mono ? 0.9 : 0,
+              ),
+            ),
+          ),
         ),
-        alignment: Alignment.center,
-        child: Text(label, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: mono ? 10 : 14)),
       ),
     );
   }
 
   Widget _buildTitleMenu() {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Container(
-          width: 340,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: _panelBg,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: _line, width: 1.4),
-            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 28, offset: Offset(0, 12))],
-          ),
+    final screenW = MediaQuery.of(context).size.width;
+    final compact = screenW < 640;
+    final modeLabel = engine.playerCount == 2
+        ? '1v1 Duel'
+        : engine.playerCount == 3
+            ? '3-Way FFA'
+            : '4-Way Chaos';
+    final arenaLabel = engine.selectedArena == 'rotate'
+        ? 'Rotate All (8)'
+        : (arenaDefs[engine.selectedArena]?.name ?? engine.selectedArena);
+    final diffLabel = engine.difficulty == 'easy'
+        ? 'Chill'
+        : engine.difficulty == 'hard'
+            ? 'Ruthless'
+            : 'Sharp';
+    final todLabel = engine.timeOfDay[0].toUpperCase() + engine.timeOfDay.substring(1);
+
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x280A101A), Color(0x610A101A)],
+        ),
+      ),
+      alignment: compact ? Alignment.center : Alignment.centerLeft,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 36, vertical: 18),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 410),
+        child: _glassBox(
+          radius: 26,
+          blur: 18,
+          color: darkUi ? const Color(0xDC10161F) : const Color(0xE8F9F6EF),
+          borderColor: darkUi ? const Color(0x24FFFFFF) : const Color(0xD9FFFFFF),
+          borderWidth: 1.5,
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+          boxShadow: const [
+            BoxShadow(color: Color(0x550A1018), blurRadius: 48, offset: Offset(0, 22)),
+          ],
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -431,54 +501,142 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('RIGGED', style: TextStyle(fontSize: 38, fontWeight: FontWeight.w900, letterSpacing: -1.8, color: _ink, height: 0.95)),
-                    const SizedBox(width: 6),
-                    Container(
-                      margin: const EdgeInsets.only(top: 2),
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: const Color(0xFFFF5A3C), borderRadius: BorderRadius.circular(8)),
-                      child: const Text('3D', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+                    Text(
+                      'RIGGED',
+                      style: TextStyle(
+                        fontSize: compact ? 40 : 48,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -2.4,
+                        color: _ink,
+                        height: 0.94,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Transform.rotate(
+                      angle: 0.07,
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFF5A3C),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: const [
+                            BoxShadow(color: Color(0xFFD94025), offset: Offset(0, 4)),
+                          ],
+                        ),
+                        child: const Text(
+                          '3D',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text('Native Edition · 38 powers · 9 arenas · Loser drafts', style: TextStyle(color: _inkSoft, fontSize: 11.5, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Text(
+                  '38 stacking powers · 9 arenas · Every round loser drafts a power.',
+                  style: TextStyle(
+                    color: _inkSoft,
+                    fontSize: 13,
+                    height: 1.35,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _menuBtn(
+                  'Public Online',
+                  'Big Map · Mega Citadel (${open12Count + duel6Count} online)',
+                  const Color(0xFF2573F5),
+                  Colors.white,
+                  () {
+                    _refreshHealth();
+                    setState(() { modal = 'public'; lobbyError = null; });
+                  },
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF0EA5E9), Color(0xFF2573F5)],
+                  ),
+                  lipColor: const Color(0xFF1649A8),
+                ),
                 const SizedBox(height: 12),
-                _menuBtn('Public Online', 'Mega Citadel · ${open12Count + duel6Count} online', const Color(0xFF2573F5), Colors.white, () {
-                  _refreshHealth();
-                  setState(() { modal = 'public'; lobbyError = null; });
-                }),
-                const SizedBox(height: 8),
-                _menuBtn('Play Solo', 'vs Smart AI Bots', const Color(0xFFFF5A3C), Colors.white, () => engine.startSolo()),
-                const SizedBox(height: 8),
+                _menuBtn(
+                  'Play Solo',
+                  'vs AI Bots',
+                  const Color(0xFFFF5A3C),
+                  Colors.white,
+                  () => engine.startSolo(),
+                  lipColor: const Color(0xFFD94025),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
-                    Expanded(child: _ghostBtn('Create Room', () => setState(() { modal = 'create'; lobbyError = null; }))),
-                    const SizedBox(width: 8),
-                    Expanded(child: _ghostBtn('Join Code', () => setState(() { modal = 'join'; lobbyError = null; }))),
+                    Expanded(
+                      child: _ghostBtn(
+                        'Create Room',
+                        () => setState(() { modal = 'create'; lobbyError = null; }),
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: _ghostBtn(
+                        'Join Code',
+                        () => setState(() { modal = 'join'; lobbyError = null; }),
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _rulePill('MODE', '${engine.playerCount}P', () {
-                      setState(() => engine.playerCount = engine.playerCount >= 4 ? 2 : engine.playerCount + 1);
-                    }),
-                    _rulePill('MAP', engine.selectedArena.toUpperCase(), () {
-                      const opts = ['rotate', ...arenaList];
-                      setState(() => engine.selectedArena = opts[(opts.indexOf(engine.selectedArena) + 1) % opts.length]);
-                    }),
-                    _rulePill('WINS', '${engine.winsToWin}', () {
-                      const opts = [3, 5, 7];
-                      setState(() => engine.winsToWin = opts[(opts.indexOf(engine.winsToWin) + 1) % opts.length]);
-                    }),
-                    _rulePill('AI', engine.difficulty.toUpperCase(), () {
-                      const opts = ['easy', 'normal', 'hard'];
-                      setState(() => engine.difficulty = opts[(opts.indexOf(engine.difficulty) + 1) % opts.length]);
-                    }),
-                  ],
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.only(top: 12),
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: _line)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ruleChip('MODE', modeLabel, () {
+                              setState(() => engine.playerCount = engine.playerCount >= 4 ? 2 : engine.playerCount + 1);
+                            }),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: _ruleChip('ARENA', arenaLabel, () {
+                              const opts = ['rotate', ...arenaList];
+                              setState(() => engine.selectedArena = opts[(opts.indexOf(engine.selectedArena) + 1) % opts.length]);
+                            }),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 7),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ruleChip('FIRST TO', '${engine.winsToWin} Wins', () {
+                              const opts = [3, 5, 7];
+                              setState(() => engine.winsToWin = opts[(opts.indexOf(engine.winsToWin) + 1) % opts.length]);
+                            }),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: _ruleChip('SKY / TIME', todLabel, _cycleTod),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 7),
+                      _ruleChip('BOT AI', diffLabel, () {
+                        const opts = ['easy', 'normal', 'hard'];
+                        setState(() => engine.difficulty = opts[(opts.indexOf(engine.difficulty) + 1) % opts.length]);
+                      }),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -488,20 +646,41 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _menuBtn(String title, String sub, Color bg, Color fg, VoidCallback onTap) {
+  Widget _menuBtn(
+    String title,
+    String sub,
+    Color bg,
+    Color fg,
+    VoidCallback onTap, {
+    Gradient? gradient,
+    Color? lipColor,
+  }) {
+    final lip = lipColor ?? Color.lerp(bg, Colors.black, 0.34)!;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 18),
         decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(13),
-          boxShadow: [BoxShadow(color: bg.withValues(alpha: 0.4), blurRadius: 12, offset: const Offset(0, 4))],
+          color: gradient == null ? bg : null,
+          gradient: gradient,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [
+            BoxShadow(color: lip, offset: const Offset(0, 5)),
+            BoxShadow(color: bg.withValues(alpha: 0.34), blurRadius: 20, offset: const Offset(0, 10)),
+          ],
         ),
         child: Column(
           children: [
-            Text(title, style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w800)),
-            Text(sub, style: TextStyle(color: fg.withValues(alpha: 0.85), fontSize: 10.5)),
+            Text(
+              title,
+              style: TextStyle(color: fg, fontSize: 15.5, fontWeight: FontWeight.w800, letterSpacing: -0.2),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              sub,
+              style: TextStyle(color: fg.withValues(alpha: 0.86), fontSize: 10.5, fontWeight: FontWeight.w600),
+            ),
           ],
         ),
       ),
@@ -512,21 +691,56 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: _line)),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+        decoration: BoxDecoration(
+          color: _chipBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _line, width: 1.5),
+          boxShadow: const [BoxShadow(color: Color(0x1A0F1723), blurRadius: 10, offset: Offset(0, 4))],
+        ),
         alignment: Alignment.center,
-        child: Text(title, style: TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w700)),
+        child: Text(title, style: TextStyle(color: _ink, fontSize: 13.5, fontWeight: FontWeight.w700)),
       ),
     );
   }
 
-  Widget _rulePill(String label, String val, VoidCallback onTap) {
+  Widget _ruleChip(String label, String val, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: _line)),
-        child: Text('$label: $val', style: TextStyle(color: _ink, fontSize: 10.5, fontWeight: FontWeight.w800)),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: _chipBg,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: _inkSoft,
+                      fontSize: 9.2,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    val,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: _ink, fontSize: 13, fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: _inkSoft),
+          ],
+        ),
       ),
     );
   }
@@ -534,145 +748,300 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   Widget _buildHud() {
     final isPub = engine.mode == 'public_client';
     final secs = engine.roundTimer.ceil();
+    final cardsList = isPub ? engine.players.where((p) => p.id == engine.localNetId).toList() : engine.players;
     return Stack(
       children: [
-        // Top-left player cards
+        // Top-left frosted glass player cards
         Positioned(
-          top: 10,
-          left: 12,
-          right: 170,
+          top: 14,
+          left: 14,
+          right: 210,
           child: Wrap(
             spacing: 8,
-            runSpacing: 6,
-            children: (isPub ? engine.players.where((p) => p.id == engine.localNetId).toList() : engine.players).map((p) {
-              return Container(
-                width: 146,
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: Color(p.alive ? 0xCC10161F : 0x7710161F),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white24),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Row(
+            runSpacing: 7,
+            children: cardsList.map((p) {
+              final counts = <String, int>{};
+              for (final cid in p.cards) {
+                counts[cid] = (counts[cid] ?? 0) + 1;
+              }
+              return Opacity(
+                opacity: p.alive ? 1.0 : 0.48,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    child: Container(
+                      width: 170,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC10161F),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: const Color(0x24FFFFFF)),
+                        boxShadow: const [BoxShadow(color: Color(0x3D000000), blurRadius: 16, offset: Offset(0, 6))],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Container(width: 9, height: 9, decoration: BoxDecoration(color: p.color, borderRadius: BorderRadius.circular(3))),
-                              const SizedBox(width: 5),
-                              Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700))),
+                              Flexible(
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(color: p.color, borderRadius: BorderRadius.circular(3.5)),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        p.name,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(color: Color(0xFFFAF7F1), fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (isPub)
+                                Text('${p.kills} KO', style: const TextStyle(color: Color(0xFFFFD166), fontSize: 10.5, fontWeight: FontWeight.w800))
+                              else
+                                Row(
+                                  children: List.generate(
+                                    engine.winsToWin,
+                                    (i) => Container(
+                                      width: 7,
+                                      height: 7,
+                                      margin: const EdgeInsets.only(left: 3),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: i < p.wins ? const Color(0xFFF4A623) : const Color(0x33FFFFFF),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
-                        ),
-                        if (isPub)
-                          Text('${p.kills} KO', style: const TextStyle(color: Color(0xFFFFD166), fontSize: 10, fontWeight: FontWeight.w800))
-                        else
-                          Row(
-                            children: List.generate(engine.winsToWin, (i) => Container(
-                              width: 6, height: 6, margin: const EdgeInsets.only(left: 2),
-                              decoration: BoxDecoration(shape: BoxShape.circle, color: i < p.wins ? const Color(0xFFF4A623) : Colors.white24),
-                            )),
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: LinearProgressIndicator(
+                              value: (p.hp / max(1, p.maxHp)).clamp(0.0, 1.0),
+                              minHeight: 7,
+                              backgroundColor: const Color(0x24FFFFFF),
+                              valueColor: AlwaysStoppedAnimation(p.color),
+                            ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        value: (p.hp / max(1, p.maxHp)).clamp(0.0, 1.0),
-                        minHeight: 6,
-                        backgroundColor: Colors.white12,
-                        valueColor: AlwaysStoppedAnimation(p.color),
+                          if (counts.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
+                              children: counts.entries.take(7).map((entry) {
+                                final c = cardMap[entry.key];
+                                if (c == null) return const SizedBox.shrink();
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: 21,
+                                      height: 21,
+                                      decoration: BoxDecoration(
+                                        color: c.color.withValues(alpha: 0.35),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: c.color.withValues(alpha: 0.85)),
+                                      ),
+                                      child: Icon(c.icon, size: 12, color: Colors.white),
+                                    ),
+                                    if (entry.value > 1)
+                                      Positioned(
+                                        right: -4,
+                                        bottom: -4,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                                          decoration: BoxDecoration(color: const Color(0xFFF4A623), borderRadius: BorderRadius.circular(99)),
+                                          child: Text('${entry.value}', style: const TextStyle(color: Color(0xFF141C26), fontSize: 8.5, fontWeight: FontWeight.w900)),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    if (p.cards.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 3,
-                        children: p.cards.toSet().take(6).map((cid) {
-                          final c = cardMap[cid];
-                          if (c == null) return const SizedBox.shrink();
-                          return Container(
-                            width: 16, height: 16,
-                            decoration: BoxDecoration(color: c.color.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(4), border: Border.all(color: c.color)),
-                            child: Icon(c.icon, size: 10, color: Colors.white),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               );
             }).toList(),
           ),
         ),
 
-        // Top-center round pill & timer
+        // Top-center round pill & crisp timer
         Positioned(
-          top: 10,
+          top: 14,
           left: 0,
           right: 0,
           child: Center(
             child: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(color: const Color(0xBB10161F), borderRadius: BorderRadius.circular(99)),
-                  child: Text(
-                    isPub ? 'PUBLIC · ${engine.arena.name}' : 'R${engine.round} · ${engine.arena.name}',
-                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3.5),
+                      decoration: BoxDecoration(color: const Color(0xC210161F), borderRadius: BorderRadius.circular(99)),
+                      child: Text(
+                        isPub ? 'PUBLIC  ·  ${engine.arena.name}' : 'R${engine.round}  ·  ${engine.arena.name}',
+                        style: const TextStyle(color: Color(0xEBFAF7F1), fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9),
+                      ),
+                    ),
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   isPub ? '${engine.players.length} LIVE' : '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
-                  style: TextStyle(color: (!isPub && secs <= 15) ? const Color(0xFFFF6B4A) : Colors.white, fontSize: 20, fontWeight: FontWeight.w900, shadows: const [Shadow(color: Colors.black54, blurRadius: 8)]),
+                  style: TextStyle(
+                    color: (!isPub && secs <= 15) ? const Color(0xFFFF6B4A) : const Color(0xFFFAF7F1),
+                    fontSize: 23,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.0,
+                    shadows: const [Shadow(color: Color(0x99000000), blurRadius: 10, offset: Offset(0, 2))],
+                  ),
                 ),
               ],
             ),
           ),
         ),
 
-        // Public Radar Minimap
-        if (isPub)
+        // Bottom-center desktop keyboard hint pill (exact Web style!)
+        if (isDesktop && draftPicker == null && !engine.paused)
           Positioned(
-            right: 12,
-            top: 56,
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(color: const Color(0xCC0E141D), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white24)),
-                  child: CustomPaint(painter: RadarPainter(engine), size: const Size(116, 84)),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  width: 124,
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: const Color(0xCC10161F), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white12)),
-                  child: Column(
-                    children: (List<BotEntity>.from(engine.players)..sort((a, b) => b.kills.compareTo(a.kills))).take(4).map((p) => Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            bottom: 14,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(color: const Color(0xA610161F), borderRadius: BorderRadius.circular(99)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.id == engine.localNetId ? const Color(0xFFFFD166) : Colors.white, fontSize: 10, fontWeight: FontWeight.w700))),
-                        Text('${p.kills}', style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w800)),
+                        _keyHint('WASD', 'Move'),
+                        const SizedBox(width: 12),
+                        _keyHint('MOUSE', 'Aim / Shoot'),
+                        const SizedBox(width: 12),
+                        _keyHint('SPACE', 'Dash'),
                       ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+        // Public Leaderboard + Radar Minimap (matching Web layout!)
+        if (isPub) ...[
+          Positioned(
+            right: 14,
+            top: 64,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: Container(
+                  width: 168,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xC710161F),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0x24FFFFFF)),
+                  ),
+                  child: Column(
+                    children: (List<BotEntity>.from(engine.players)..sort((a, b) => b.kills.compareTo(a.kills))).take(5).map((p) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: Row(
+                              children: [
+                                Container(width: 7, height: 7, decoration: BoxDecoration(color: p.color, borderRadius: BorderRadius.circular(2))),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    p.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: p.id == engine.localNetId ? const Color(0xFFFFD166) : Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text('${p.kills}', style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
                     )).toList(),
                   ),
                 ),
-              ],
+              ),
             ),
           ),
+          Positioned(
+            right: 14,
+            bottom: 14,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xD60E141D),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0x2EFFFFFF), width: 1.4),
+                  ),
+                  child: Column(
+                    children: [
+                      CustomPaint(painter: RadarPainter(engine), size: const Size(148, 106)),
+                      const SizedBox(height: 3),
+                      const Text('MEGA CITADEL', style: TextStyle(color: Color(0xA6FFFFFF), fontSize: 8.5, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _keyHint(String keyLabel, String action) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: const Color(0x33FFFFFF), borderRadius: BorderRadius.circular(5)),
+          child: Text(keyLabel, style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800)),
+        ),
+        const SizedBox(width: 5),
+        Text(action, style: const TextStyle(color: Color(0xEBFAF7F1), fontSize: 11.5, fontWeight: FontWeight.w600)),
       ],
     );
   }
 
   Widget _buildBanner() {
     return Positioned(
-      top: 92,
+      top: 96,
       left: 0,
       right: 0,
       child: Center(
@@ -680,10 +1049,13 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           engine.bannerText!,
           style: TextStyle(
             color: engine.bannerColor,
-            fontSize: 32,
+            fontSize: 36,
             fontWeight: FontWeight.w900,
-            letterSpacing: -1,
-            shadows: const [Shadow(color: Colors.black87, blurRadius: 8, offset: Offset(0, 3))],
+            letterSpacing: -1.4,
+            shadows: const [
+              Shadow(color: Color(0xD90A0E14), offset: Offset(0, 4)),
+              Shadow(color: Color(0x88000000), blurRadius: 20, offset: Offset(0, 8)),
+            ],
           ),
         ),
       ),
@@ -693,10 +1065,9 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   Widget _buildTouchControls() {
     return Stack(
       children: [
-        // Left Move Joystick
         Positioned(
           left: 18,
-          bottom: 18,
+          bottom: 20,
           child: Listener(
             onPointerDown: (e) {
               movePtr = e.pointer;
@@ -718,21 +1089,38 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                 engine.moveX = 0; engine.moveY = 0;
               }
             },
-            child: Container(
-              width: 120, height: 120,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0x4410161F), border: Border.all(color: Colors.white38, width: 2)),
-              alignment: Alignment.center,
-              child: Transform.translate(
-                offset: moveKnob,
-                child: Container(width: 48, height: 48, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xDDFAF7F1))),
+            child: ClipOval(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Container(
+                  width: 114,
+                  height: 114,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0x5C10161F),
+                    border: Border.all(color: const Color(0x66FFFFFF), width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Transform.translate(
+                    offset: moveKnob,
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xEBFAF7F1),
+                        boxShadow: [BoxShadow(color: Color(0x4D000000), blurRadius: 12, offset: Offset(0, 4))],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
-        // Right Aim & Auto-Fire Joystick
         Positioned(
           right: 18,
-          bottom: 18,
+          bottom: 20,
           child: Listener(
             onPointerDown: (e) {
               aimPtr = e.pointer;
@@ -754,28 +1142,51 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                 engine.aimActive = false;
               }
             },
-            child: Container(
-              width: 120, height: 120,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0x4410161F), border: Border.all(color: Colors.white38, width: 2)),
-              alignment: Alignment.center,
-              child: Transform.translate(
-                offset: aimKnob,
-                child: Container(width: 48, height: 48, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xDDFF5A3C))),
+            child: ClipOval(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Container(
+                  width: 114,
+                  height: 114,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0x5C10161F),
+                    border: Border.all(color: const Color(0x66FFFFFF), width: 2),
+                  ),
+                  alignment: Alignment.center,
+                  child: Transform.translate(
+                    offset: aimKnob,
+                    child: Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xEBFF5A3C),
+                        boxShadow: [BoxShadow(color: Color(0x4D000000), blurRadius: 12, offset: Offset(0, 4))],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
-        // Dash Button
         Positioned(
-          right: 150,
-          bottom: 34,
+          right: 148,
+          bottom: 38,
           child: GestureDetector(
             onTapDown: (_) => engine.dashQueued = true,
             child: Container(
-              width: 64, height: 64,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xEEFF5A3C), border: Border.all(color: Colors.white70, width: 2), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8)]),
+              width: 66,
+              height: 66,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xE0FF5A3C),
+                border: Border.all(color: const Color(0x8CFFFFFF), width: 2),
+                boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 12, offset: Offset(0, 4))],
+              ),
               alignment: Alignment.center,
-              child: const Text('DASH', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+              child: const Text('DASH', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
             ),
           ),
         ),
@@ -784,10 +1195,10 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   }
 
   void _updateMoveStick(Offset pos) {
-    final center = const Offset(60, 60);
+    const center = Offset(57, 57);
     var delta = pos - center;
     final d = delta.distance;
-    const maxR = 36.0;
+    const maxR = 34.0;
     if (d > maxR) delta = delta * (maxR / d);
     setState(() => moveKnob = delta);
     engine.moveX = delta.dx / maxR;
@@ -795,10 +1206,10 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   }
 
   void _updateAimStick(Offset pos) {
-    final center = const Offset(60, 60);
+    const center = Offset(57, 57);
     var delta = pos - center;
     final d = delta.distance;
-    const maxR = 36.0;
+    const maxR = 34.0;
     if (d > maxR) delta = delta * (maxR / d);
     setState(() => aimKnob = delta);
     engine.aimX = delta.dx / maxR;
@@ -807,126 +1218,217 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   }
 
   Widget _buildLobbyModal() {
-    return Container(
-      color: const Color(0xAA0A1018),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(16),
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
       child: Container(
-        width: 460,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: _panelBg, borderRadius: BorderRadius.circular(22), border: Border.all(color: _line)),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        color: const Color(0xA30A1018),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(18),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: darkUi ? const Color(0xFF151D28) : const Color(0xFFFAF7F1),
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: _line, width: 1.5),
+              boxShadow: const [BoxShadow(color: Color(0x660A1018), blurRadius: 50, offset: Offset(0, 22))],
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    modal == 'create' ? 'Host Private Room' : modal == 'join' ? 'Join Private Room' : modal == 'public' ? 'Public Online Arena' : 'Room $lobbyCode',
-                    style: TextStyle(color: _ink, fontSize: 19, fontWeight: FontWeight.w800),
-                  ),
-                  _utilBtn('✕', () { net?.close(); setState(() => modal = null); }),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (modal == 'create' || modal == 'join' || modal == 'public') ...[
-                TextField(
-                  controller: nameCtrl,
-                  style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
-                  decoration: _inputDeco('Your player name'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: serverCtrl,
-                  style: TextStyle(color: _inkSoft, fontSize: 12),
-                  onChanged: (v) => serverUrl = v,
-                  decoration: _inputDeco('Server (default online; or http://192.168.x.x:8080 for LAN)'),
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (modal == 'create')
-                _menuBtn('Create Private Room', 'Up to 4 players · 4-letter code', const Color(0xFFFF5A3C), Colors.white, () async {
-                  final n = nameCtrl.text.trim().isEmpty ? 'Host' : nameCtrl.text.trim();
-                  savedName = n;
-                  engine.playerName = n;
-                  try {
-                    final c = _ensureNet();
-                    await c.connect(serverCtrl.text);
-                    c.createRoom(n, {'winsToWin': engine.winsToWin, 'arena': engine.selectedArena, 'timeOfDay': engine.timeOfDay});
-                  } catch (e) { setState(() => lobbyError = 'Could not connect to server: $e'); }
-                }),
-              if (modal == 'join') ...[
-                TextField(
-                  controller: codeCtrl,
-                  textCapitalization: TextCapitalization.characters,
-                  maxLength: 4,
-                  style: TextStyle(color: _ink, fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 6),
-                  decoration: _inputDeco('4-letter Room Code'),
-                ),
-                _menuBtn('Join Room', 'Enter code & join host', const Color(0xFF2573F5), Colors.white, () async {
-                  final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
-                  final code = codeCtrl.text.trim().toUpperCase();
-                  if (code.length < 4) { setState(() => lobbyError = 'Enter 4-letter code.'); return; }
-                  try {
-                    final c = _ensureNet();
-                    await c.connect(serverCtrl.text);
-                    c.joinRoom(code, n);
-                  } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
-                }),
-              ],
-              if (modal == 'public') ...[
-                _menuBtn('Open Mega Citadel (Up to 12)', 'Live right now: $open12Count / 12 · Big Map', const Color(0xFF2573F5), Colors.white, () async {
-                  final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
-                  try {
-                    final c = _ensureNet();
-                    await c.connect(serverCtrl.text);
-                    c.joinPublic('open12', n);
-                  } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
-                }),
-                const SizedBox(height: 8),
-                _menuBtn('Limited Arena (Max 6)', 'Live right now: $duel6Count / 6 · Big Map', const Color(0xFF14B375), Colors.white, () async {
-                  final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
-                  try {
-                    final c = _ensureNet();
-                    await c.connect(serverCtrl.text);
-                    c.joinPublic('duel6', n);
-                  } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
-                }),
-              ],
-              if (modal == 'room') ...[
-                Center(child: Text(lobbyCode, style: TextStyle(color: _ink, fontSize: 36, fontWeight: FontWeight.w900, letterSpacing: 8))),
-                const SizedBox(height: 8),
-                ...lobbyPlayers.map((p) => Container(
-                  margin: const EdgeInsets.only(bottom: 5),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(10)),
-                  child: Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text((p['name'] ?? '').toString(), style: TextStyle(color: _ink, fontWeight: FontWeight.w700)),
-                      Text(p['isHost'] == true ? 'HOST' : 'READY', style: TextStyle(color: _inkSoft, fontSize: 11)),
+                      Text(
+                        modal == 'create'
+                            ? 'Host Private Room'
+                            : modal == 'join'
+                                ? 'Join Private Room'
+                                : modal == 'public'
+                                    ? 'Public Online Arena'
+                                    : 'Room $lobbyCode',
+                        style: TextStyle(color: _ink, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                      ),
+                      GestureDetector(
+                        onTap: () { net?.close(); setState(() => modal = null); },
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(11), border: Border.all(color: _line)),
+                          alignment: Alignment.center,
+                          child: Text('✕', style: TextStyle(color: _ink, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
                     ],
                   ),
-                )),
-                const SizedBox(height: 8),
-                Text(lobbyStatus, style: TextStyle(color: _inkSoft, fontSize: 12), textAlign: TextAlign.center),
-                if (net?.isHost == true) ...[
-                  const SizedBox(height: 8),
-                  _menuBtn('Start Match', 'Launch with ${lobbyPlayers.length} players', const Color(0xFFFF5A3C), Colors.white, () {
-                    if (lobbyPlayers.length >= 2) {
-                      net?.startGame({'winsToWin': engine.winsToWin, 'arena': engine.selectedArena, 'timeOfDay': engine.timeOfDay});
-                    }
-                  }),
+                  const SizedBox(height: 14),
+                  if (modal == 'create' || modal == 'join' || modal == 'public') ...[
+                    TextField(
+                      controller: nameCtrl,
+                      style: TextStyle(color: _ink, fontWeight: FontWeight.w700, fontSize: 15),
+                      decoration: _inputDeco('Your player name (e.g. Aryan)'),
+                    ),
+                    const SizedBox(height: 9),
+                    TextField(
+                      controller: serverCtrl,
+                      style: TextStyle(color: _inkSoft, fontSize: 12),
+                      onChanged: (v) => serverUrl = v,
+                      decoration: _inputDeco('Server URL (default online; or http://192.168.x.x:8080 for LAN)'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (modal == 'create')
+                    _menuBtn('Create Private Room', 'Up to 4 players · 4-letter code', const Color(0xFFFF5A3C), Colors.white, () async {
+                      final n = nameCtrl.text.trim().isEmpty ? 'Host' : nameCtrl.text.trim();
+                      savedName = n;
+                      engine.playerName = n;
+                      try {
+                        final c = _ensureNet();
+                        await c.connect(serverCtrl.text);
+                        c.createRoom(n, {'winsToWin': engine.winsToWin, 'arena': engine.selectedArena, 'timeOfDay': engine.timeOfDay});
+                      } catch (e) { setState(() => lobbyError = 'Could not connect to server: $e'); }
+                    }, lipColor: const Color(0xFFD94025)),
+                  if (modal == 'join') ...[
+                    TextField(
+                      controller: codeCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      maxLength: 4,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 6),
+                      decoration: _inputDeco('4-letter Room Code'),
+                    ),
+                    const SizedBox(height: 6),
+                    _menuBtn('Join Room', 'Enter code & join host', const Color(0xFF2573F5), Colors.white, () async {
+                      final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
+                      final code = codeCtrl.text.trim().toUpperCase();
+                      if (code.length < 4) { setState(() => lobbyError = 'Enter 4-letter code.'); return; }
+                      try {
+                        final c = _ensureNet();
+                        await c.connect(serverCtrl.text);
+                        c.joinRoom(code, n);
+                      } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
+                    }, lipColor: const Color(0xFF1649A8)),
+                  ],
+                  if (modal == 'public') ...[
+                    _pubRoomCard(
+                      title: 'Open Mega Citadel',
+                      subtitle: 'All players · Free-for-all chaos + AI fill',
+                      cap: '$open12Count / 12',
+                      onTap: () async {
+                        final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
+                        try {
+                          final c = _ensureNet();
+                          await c.connect(serverCtrl.text);
+                          c.joinPublic('open12', n);
+                        } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
+                      },
+                    ),
+                    const SizedBox(height: 9),
+                    _pubRoomCard(
+                      title: 'Limited Arena (Max 6)',
+                      subtitle: 'Tighter public lobby · Mega Citadel map',
+                      cap: '$duel6Count / 6',
+                      badgeColor: const Color(0xFF14B375),
+                      onTap: () async {
+                        final n = nameCtrl.text.trim().isEmpty ? 'Player' : nameCtrl.text.trim();
+                        try {
+                          final c = _ensureNet();
+                          await c.connect(serverCtrl.text);
+                          c.joinPublic('duel6', n);
+                        } catch (e) { setState(() => lobbyError = 'Could not connect: $e'); }
+                      },
+                    ),
+                  ],
+                  if (modal == 'room') ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(16)),
+                      child: Column(
+                        children: [
+                          Text('ROOM CODE', style: TextStyle(color: _inkSoft, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 1.4)),
+                          const SizedBox(height: 4),
+                          Text(lobbyCode, style: TextStyle(color: _ink, fontSize: 36, fontWeight: FontWeight.w900, letterSpacing: 7)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...lobbyPlayers.map((p) => Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(12)),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text((p['name'] ?? '').toString(), style: TextStyle(color: _ink, fontWeight: FontWeight.w700)),
+                          Text(p['isHost'] == true ? 'HOST' : 'READY', style: TextStyle(color: _inkSoft, fontSize: 11, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                    )),
+                    const SizedBox(height: 8),
+                    Text(lobbyStatus, style: TextStyle(color: _inkSoft, fontSize: 12.5), textAlign: TextAlign.center),
+                    if (net?.isHost == true) ...[
+                      const SizedBox(height: 12),
+                      _menuBtn('Start Match', 'Launch with ${lobbyPlayers.length} players', const Color(0xFFFF5A3C), Colors.white, () {
+                        if (lobbyPlayers.length >= 2) {
+                          net?.startGame({'winsToWin': engine.winsToWin, 'arena': engine.selectedArena, 'timeOfDay': engine.timeOfDay});
+                        }
+                      }, lipColor: const Color(0xFFD94025)),
+                    ],
+                  ],
+                  if (lobbyError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(color: const Color(0x20E53935), borderRadius: BorderRadius.circular(10)),
+                      child: Text(lobbyError!, style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
                 ],
-              ],
-              if (lobbyError != null) ...[
-                const SizedBox(height: 8),
-                Text(lobbyError!, style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12, fontWeight: FontWeight.w600)),
-              ],
-            ],
+              ),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pubRoomCard({
+    required String title,
+    required String subtitle,
+    required String cap,
+    Color badgeColor = const Color(0xFF2573F5),
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: _chipBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _line, width: 1.5),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(color: _ink, fontSize: 15, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: TextStyle(color: _inkSoft, fontSize: 12)),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(color: badgeColor, borderRadius: BorderRadius.circular(99)),
+              child: Text(cap, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
+            ),
+          ],
         ),
       ),
     );
@@ -934,108 +1436,228 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
 
   InputDecoration _inputDeco(String hint) => InputDecoration(
     hintText: hint,
-    hintStyle: TextStyle(color: _inkSoft.withValues(alpha: 0.7)),
+    hintStyle: TextStyle(color: _inkSoft.withValues(alpha: 0.72)),
     filled: true,
-    fillColor: _chipBg,
+    fillColor: darkUi ? const Color(0xFF0F1620) : Colors.white,
     isDense: true,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _line)),
-    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _line)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _line, width: 1.8)),
+    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _line, width: 1.8)),
+    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFFF5A3C), width: 2)),
   );
 
   Widget _buildDraftOverlay() {
-    return Container(
-      color: const Color(0xCC0A1018),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(color: draftPicker!.color, borderRadius: BorderRadius.circular(99)),
-            child: Text(draftPicker!.name.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
-          ),
-          const SizedBox(height: 6),
-          Text(draftSubtitle, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), textAlign: TextAlign.center),
-          const SizedBox(height: 14),
-          Row(
-            children: draftChoices.map((c) {
-              final cat = cardCategories[c.category]!;
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    final fn = draftOnPick;
-                    _closeDraft();
-                    fn?.call(c.id);
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 6),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: darkUi ? const Color(0xFF1B2533) : const Color(0xFFFAF7F1),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: c.rarity == 'mythic' ? const Color(0xFFF4A623) : c.rarity == 'rare' ? const Color(0xFF2573F5) : _line,
-                        width: 2,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: cat.color, borderRadius: BorderRadius.circular(99)), child: Text(cat.label, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900))),
-                            Text(c.rarity.toUpperCase(), style: TextStyle(color: c.rarity == 'mythic' ? const Color(0xFFFBBF24) : _inkSoft, fontSize: 9, fontWeight: FontWeight.w800)),
-                          ],
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
+      child: Container(
+        color: const Color(0xB80A1018),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  decoration: BoxDecoration(color: draftPicker!.color, borderRadius: BorderRadius.circular(99)),
+                  child: Text(
+                    draftPicker!.name.toUpperCase(),
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.1),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Pick a Comeback Power',
+                  style: TextStyle(color: Color(0xFFFAF7F1), fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: -1.0),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  draftSubtitle,
+                  style: const TextStyle(color: Color(0xCCFAF7F1), fontSize: 13, fontWeight: FontWeight.w500),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: draftChoices.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final c = entry.value;
+                    final cat = cardCategories[c.category]!;
+                    final isMythic = c.rarity == 'mythic';
+                    final isRare = c.rarity == 'rare';
+                    return Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          final fn = draftOnPick;
+                          _closeDraft();
+                          fn?.call(c.id);
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 7),
+                          padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+                          decoration: BoxDecoration(
+                            color: isMythic
+                                ? null
+                                : (darkUi ? const Color(0xFF1B2533) : const Color(0xFFFAF7F1)),
+                            gradient: isMythic
+                                ? LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: darkUi
+                                        ? const [Color(0xFF272219), Color(0xFF1C2432)]
+                                        : const [Color(0xFFFFFDF7), Color(0xFFFFF1D1)],
+                                  )
+                                : null,
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: isMythic
+                                  ? const Color(0xFFF4A623)
+                                  : isRare
+                                      ? const Color(0xFF2573F5)
+                                      : _line,
+                              width: 2,
+                            ),
+                            boxShadow: const [BoxShadow(color: Color(0x5C000000), blurRadius: 34, offset: Offset(0, 16))],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Wrap(
+                                      spacing: 5,
+                                      runSpacing: 4,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(color: cat.color, borderRadius: BorderRadius.circular(99)),
+                                          child: Text(cat.label, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.6)),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: isMythic
+                                                ? const Color(0x40F4A623)
+                                                : isRare
+                                                    ? const Color(0x332573F5)
+                                                    : _chipBg,
+                                            borderRadius: BorderRadius.circular(99),
+                                          ),
+                                          child: Text(
+                                            c.rarity.toUpperCase(),
+                                            style: TextStyle(
+                                              color: isMythic
+                                                  ? (darkUi ? const Color(0xFFFBBF24) : const Color(0xFF9C6200))
+                                                  : isRare
+                                                      ? (darkUi ? const Color(0xFF60A5FA) : const Color(0xFF1A58C7))
+                                                      : _inkSoft,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.6,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(7)),
+                                    alignment: Alignment.center,
+                                    child: Text('${idx + 1}', style: TextStyle(color: _ink, fontSize: 11, fontWeight: FontWeight.w800)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: c.color,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: [BoxShadow(color: c.color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 8))],
+                                ),
+                                child: Icon(c.icon, color: Colors.white, size: 26),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(c.name, style: TextStyle(color: _ink, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: -0.4)),
+                              const SizedBox(height: 4),
+                              Text(c.desc, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: _inkSoft, fontSize: 12.5, height: 1.38)),
+                              if (c.tags.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 5,
+                                  children: c.tags.take(3).map((t) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(7)),
+                                    child: Text(t, style: TextStyle(color: _ink, fontSize: 10, fontWeight: FontWeight.w700)),
+                                  )).toList(),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        Container(width: 40, height: 40, decoration: BoxDecoration(color: c.color, borderRadius: BorderRadius.circular(12)), child: Icon(c.icon, color: Colors.white, size: 22)),
-                        const SizedBox(height: 8),
-                        Text(c.name, style: TextStyle(color: _ink, fontSize: 15, fontWeight: FontWeight.w900)),
-                        const SizedBox(height: 4),
-                        Text(c.desc, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: _inkSoft, fontSize: 11)),
-                      ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: 380,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: draftProgress,
+                      minHeight: 6,
+                      backgroundColor: const Color(0x33FFFFFF),
+                      valueColor: const AlwaysStoppedAnimation(Color(0xFFF4A623)),
                     ),
                   ),
                 ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: 300,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(value: draftProgress, minHeight: 6, backgroundColor: Colors.white24, valueColor: const AlwaysStoppedAnimation(Color(0xFFF4A623))),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildPauseOverlay() {
-    return Container(
-      color: const Color(0xAA0A1018),
-      alignment: Alignment.center,
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
       child: Container(
-        width: 300,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: _panelBg, borderRadius: BorderRadius.circular(22), border: Border.all(color: _line)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(child: Text('GAME PAUSED', style: TextStyle(color: _ink, fontSize: 22, fontWeight: FontWeight.w900))),
-            const SizedBox(height: 14),
-            _menuBtn('Resume Match', 'Continue fighting', const Color(0xFFFF5A3C), Colors.white, () => engine.setPaused(false)),
-            const SizedBox(height: 8),
-            _ghostBtn('Restart Match', () => engine.startSolo()),
-            const SizedBox(height: 8),
-            _ghostBtn('Main Menu', _returnToMenu),
-          ],
+        color: const Color(0xA30A1018),
+        alignment: Alignment.center,
+        child: Container(
+          width: 340,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: darkUi ? const Color(0xFF151D28) : const Color(0xFFFAF7F1),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: _line, width: 1.5),
+            boxShadow: const [BoxShadow(color: Color(0x660A1018), blurRadius: 50, offset: Offset(0, 22))],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(child: Text('Paused', style: TextStyle(color: _ink, fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: -1.0))),
+              const SizedBox(height: 4),
+              Center(child: Text('Press Esc or P to resume', style: TextStyle(color: _inkSoft, fontSize: 12.5))),
+              const SizedBox(height: 18),
+              _menuBtn('Resume Match', 'Continue fighting', const Color(0xFFFF5A3C), Colors.white, () => engine.setPaused(false), lipColor: const Color(0xFFD94025)),
+              const SizedBox(height: 10),
+              _ghostBtn('Restart Match', () => engine.startSolo()),
+              const SizedBox(height: 8),
+              _ghostBtn('Main Menu', _returnToMenu),
+            ],
+          ),
         ),
       ),
     );
@@ -1043,28 +1665,85 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
 
   Widget _buildGameOver() {
     final w = engine.matchWinner!;
-    return Container(
-      color: const Color(0xBB0A1018),
-      alignment: Alignment.center,
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
       child: Container(
-        width: 340,
-        padding: const EdgeInsets.all(22),
-        decoration: BoxDecoration(color: _panelBg, borderRadius: BorderRadius.circular(22), border: Border.all(color: _line)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: w.color, borderRadius: BorderRadius.circular(99)), child: const Text('CHAMPION', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)))),
-            const SizedBox(height: 8),
-            Center(child: Text('${w.name} Wins!', style: TextStyle(color: _ink, fontSize: 28, fontWeight: FontWeight.w900))),
-            const SizedBox(height: 12),
-            Text('Rounds: ${w.wins} · Powers: ${w.cards.length} · Max Hit: ${engine.biggestHit}', textAlign: TextAlign.center, style: TextStyle(color: _inkSoft, fontSize: 12, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 14),
-            _menuBtn('Rematch', 'Play again', const Color(0xFFFF5A3C), Colors.white, () => engine.startSolo()),
-            const SizedBox(height: 8),
-            _ghostBtn('Main Menu', _returnToMenu),
-          ],
+        color: const Color(0xA80A1018),
+        alignment: Alignment.center,
+        child: Container(
+          width: 440,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: darkUi ? const Color(0xFF151D28) : const Color(0xFFFAF7F1),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: _line, width: 1.5),
+            boxShadow: const [BoxShadow(color: Color(0x660A1018), blurRadius: 50, offset: Offset(0, 22))],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  decoration: BoxDecoration(color: const Color(0xFFF4A623), borderRadius: BorderRadius.circular(99)),
+                  child: const Text('CHAMPION', style: TextStyle(color: Color(0xFF141C26), fontSize: 11.5, fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: Text(
+                  '${w.name} Wins!',
+                  style: TextStyle(color: _ink, fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: -1.2),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(child: _statBox('${w.wins}', 'Rounds Won')),
+                  const SizedBox(width: 10),
+                  Expanded(child: _statBox('${w.cards.length}', 'Powers Drafted')),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: _statBox('${engine.biggestHit}', 'Max Single Hit')),
+                  const SizedBox(width: 10),
+                  Expanded(child: _statBox(engine.arena.name, 'Final Arena')),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 13,
+                    child: _menuBtn('Rematch', 'Play again', const Color(0xFFFF5A3C), Colors.white, () => engine.startSolo(), lipColor: const Color(0xFFD94025)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 10,
+                    child: _ghostBtn('Main Menu', _returnToMenu),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _statBox(String value, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+      decoration: BoxDecoration(color: _chipBg, borderRadius: BorderRadius.circular(14)),
+      child: Column(
+        children: [
+          Text(value, overflow: TextOverflow.ellipsis, style: TextStyle(color: _ink, fontSize: 20, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 2),
+          Text(label, style: TextStyle(color: _inkSoft, fontSize: 11.5, fontWeight: FontWeight.w600)),
+        ],
       ),
     );
   }
