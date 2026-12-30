@@ -81,20 +81,66 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   int? lookPtr;
   Offset? lastLookPos;
 
-  // Desktop keyboard + mouse state
+  // Desktop keyboard + mouse + custom cursor / Win32 360° pointer lock state
+  static const MethodChannel _cursorChannel = MethodChannel('rigged3d/cursor_lock');
   final Set<LogicalKeyboardKey> pressedKeys = {};
   final FocusNode focusNode = FocusNode();
   bool mouseDown = false;
   Offset? lastMousePos;
+  final ValueNotifier<Offset?> _cursorPosN = ValueNotifier<Offset?>(null);
+  bool nativeCursorLocked = false;
+  bool _lastWantCursorLock = false;
 
   final nameCtrl = TextEditingController();
   final codeCtrl = TextEditingController();
   final serverCtrl = TextEditingController(text: defaultServerBase);
 
+  Future<void> _setNativeCursorLock(bool wantLock) async {
+    if (!Platform.isWindows) {
+      nativeCursorLocked = false;
+      return;
+    }
+    try {
+      final res = await _cursorChannel.invokeMethod<bool>('setLock', wantLock);
+      nativeCursorLocked = res == true;
+    } on MissingPluginException {
+      nativeCursorLocked = false;
+    } on PlatformException {
+      nativeCursorLocked = false;
+    }
+  }
+
+  void _syncNativeCursorLock(bool wantLock) {
+    if (!isDesktop) return;
+    if (wantLock == _lastWantCursorLock) return;
+    _lastWantCursorLock = wantLock;
+    _setNativeCursorLock(wantLock);
+  }
+
   @override
   void initState() {
     super.initState();
     engine = RiggedNativeEngine();
+    if (isDesktop && Platform.isWindows) {
+      _cursorChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onMouseDelta') {
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          if (args != null) {
+            final dx = (args['dx'] as num?)?.toDouble() ?? 0.0;
+            final dy = (args['dy'] as num?)?.toDouble() ?? 0.0;
+            if ((engine.phase == 'playing' || engine.phase == 'countdown') &&
+                draftPicker == null &&
+                !engine.paused &&
+                modal == null) {
+              engine.addLookDelta(dx, dy);
+            }
+          }
+        } else if (call.method == 'onLockChanged') {
+          nativeCursorLocked = call.arguments == true;
+          _lastWantCursorLock = nativeCursorLocked;
+        }
+      });
+    }
     engine.onDraftStart = (picker, choices, sub) {
       _openDraft(picker, choices, sub, (cid) => engine.pickCard(picker.id, cid));
     };
@@ -115,6 +161,8 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    _setNativeCursorLock(false);
+    _cursorPosN.dispose();
     _ticker.dispose();
     draftTimer?.cancel();
     net?.close();
@@ -272,6 +320,11 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
 
   void _updateDesktopAim(Offset pos, Size size) {
     if (engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp') {
+      if (nativeCursorLocked) {
+        // Win32 WM_INPUT already delivers exact raw hardware (dx, dy) deltas!
+        lastMousePos = null;
+        return;
+      }
       if (lastMousePos != null) {
         final dx = pos.dx - lastMousePos!.dx;
         final dy = pos.dy - lastMousePos!.dy;
@@ -353,14 +406,17 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           if (isDesktop) _syncDesktopKeys();
         },
         child: MouseRegion(
+          cursor: isDesktop ? SystemMouseCursors.none : MouseCursor.defer,
           onExit: (_) {
             lastMousePos = null;
+            _cursorPosN.value = null;
             if (isDesktop) {
               mouseDown = false;
               engine.mouseFire = false;
             }
           },
           onHover: (e) {
+            if (isDesktop) _cursorPosN.value = e.localPosition;
             if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
               _updateDesktopAim(e.localPosition, size);
             } else {
@@ -369,15 +425,25 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           },
           child: Listener(
             onPointerDown: (e) {
-              if (isDesktop && e.kind == PointerDeviceKind.mouse && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
-                mouseDown = true;
-                _updateDesktopAim(e.localPosition, size);
-                if (engine.phase == 'playing') engine.mouseFire = true;
+              if (isDesktop && e.kind == PointerDeviceKind.mouse) {
+                _cursorPosN.value = e.localPosition;
+                if ((engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
+                  mouseDown = true;
+                  if ((engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp') && !nativeCursorLocked) {
+                    _lastWantCursorLock = true;
+                    _setNativeCursorLock(true);
+                  }
+                  _updateDesktopAim(e.localPosition, size);
+                  if (engine.phase == 'playing') engine.mouseFire = true;
+                }
               }
             },
             onPointerMove: (e) {
-              if (isDesktop && e.kind == PointerDeviceKind.mouse && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
-                _updateDesktopAim(e.localPosition, size);
+              if (isDesktop && e.kind == PointerDeviceKind.mouse) {
+                _cursorPosN.value = e.localPosition;
+                if ((engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
+                  _updateDesktopAim(e.localPosition, size);
+                }
               }
             },
             onPointerUp: (e) {
@@ -440,12 +506,16 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                   animation: engine,
                   builder: (_, __) {
                     final inGame = engine.phase != 'menu';
-                    final showCross = inGame &&
-                        (engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp') &&
+                    final isActiveMatch = (engine.phase == 'playing' || engine.phase == 'countdown') &&
                         draftPicker == null &&
                         !engine.paused &&
                         modal == null &&
                         engine.phase != 'gameover';
+                    final isFpMode = engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp';
+                    final showCross = isActiveMatch && isFpMode;
+                    _syncNativeCursorLock(isActiveMatch && isFpMode);
+                    final showCustomCursor = isDesktop && !(isActiveMatch && isFpMode);
+                    final useArenaReticle = isActiveMatch && engine.cameraMode == 'arena';
                     return Stack(
                       fit: StackFit.expand,
                       children: [
@@ -459,6 +529,23 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                         if (engine.paused) _buildPauseOverlay(),
                         if (engine.phase == 'gameover' && engine.matchWinner != null) _buildGameOver(),
                         _buildUtilityBar(inGame),
+                        if (showCustomCursor)
+                          IgnorePointer(
+                            child: ValueListenableBuilder<Offset?>(
+                              valueListenable: _cursorPosN,
+                              builder: (_, pos, __) {
+                                if (pos == null) return const SizedBox.shrink();
+                                return CustomPaint(
+                                  painter: _CustomCursorPainter(
+                                    pos: pos,
+                                    darkUi: darkUi,
+                                    reticle: useArenaReticle,
+                                    pressed: mouseDown,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
                       ],
                     );
                   },
@@ -1945,4 +2032,96 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
       ),
     );
   }
+}
+
+class _CustomCursorPainter extends CustomPainter {
+  final Offset pos;
+  final bool darkUi;
+  final bool reticle;
+  final bool pressed;
+
+  const _CustomCursorPainter({
+    required this.pos,
+    required this.darkUi,
+    required this.reticle,
+    required this.pressed,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (reticle) {
+      final gap = pressed ? 3.5 : 5.5;
+      final arm = pressed ? 7.0 : 8.5;
+      final shadowPaint = Paint()
+        ..color = Colors.black.withValues(alpha: 0.72)
+        ..strokeWidth = 3.8
+        ..strokeCap = StrokeCap.round;
+      final tickPaint = Paint()
+        ..color = Colors.white
+        ..strokeWidth = 2.1
+        ..strokeCap = StrokeCap.round;
+
+      final lines = [
+        [Offset(pos.dx, pos.dy - gap - arm), Offset(pos.dx, pos.dy - gap)],
+        [Offset(pos.dx, pos.dy + gap), Offset(pos.dx, pos.dy + gap + arm)],
+        [Offset(pos.dx - gap - arm, pos.dy), Offset(pos.dx - gap, pos.dy)],
+        [Offset(pos.dx + gap, pos.dy), Offset(pos.dx + gap + arm, pos.dy)],
+      ];
+      for (final seg in lines) {
+        canvas.drawLine(seg[0], seg[1], shadowPaint);
+        canvas.drawLine(seg[0], seg[1], tickPaint);
+      }
+      canvas.drawCircle(
+        pos,
+        pressed ? 2.4 : 2.9,
+        Paint()..color = const Color(0xFFFF5A3C),
+      );
+      canvas.drawCircle(
+        pos,
+        pressed ? 2.4 : 2.9,
+        Paint()
+          ..color = Colors.black.withValues(alpha: 0.5)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
+      return;
+    }
+
+    // Crisp geometric esports arrow pointer (Dark Mode: white fill, White Mode: obsidian fill + coral outline)
+    canvas.save();
+    canvas.translate(pos.dx, pos.dy);
+    if (pressed) canvas.scale(0.92);
+
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(0, 21)
+      ..lineTo(5.6, 15.8)
+      ..lineTo(13.8, 15.8)
+      ..close();
+
+    canvas.drawPath(
+      path.shift(const Offset(1.0, 1.8)),
+      Paint()..color = Colors.black.withValues(alpha: darkUi ? 0.55 : 0.28),
+    );
+    canvas.drawPath(
+      path,
+      Paint()..color = darkUi ? const Color(0xFFFAF7F1) : const Color(0xFF141C26),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFFFF5A3C)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.65
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CustomCursorPainter oldDelegate) =>
+      oldDelegate.pos != pos ||
+      oldDelegate.darkUi != darkUi ||
+      oldDelegate.reticle != reticle ||
+      oldDelegate.pressed != pressed;
 }
