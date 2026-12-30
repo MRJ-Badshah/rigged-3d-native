@@ -29,12 +29,15 @@ class _Cam3D {
   final double focal;
   final double cx, cy;
 
+  final double nearPlane;
+
   _Cam3D({
     required this.pos,
     required _Vec3 target,
     required double width,
     required double height,
     double fovDeg = 45,
+    this.nearPlane = 0.8,
   })  : fwd = (target - pos).norm(),
         right = (target - pos).norm().cross(const _Vec3(0, 1, 0)).norm(),
         up = (target - pos)
@@ -51,7 +54,7 @@ class _Cam3D {
   ({double x, double y, double z})? project(_Vec3 p) {
     final rel = p - pos;
     final depth = rel.dot(fwd);
-    if (depth < 0.8) return null;
+    if (depth < nearPlane) return null;
     final rx = rel.dot(right);
     final ry = rel.dot(up);
     final k = focal / depth;
@@ -82,6 +85,72 @@ class _Cam3D {
         fovDeg: 40,
       );
     }
+
+    final me = engine.localPlayerEntity;
+    if (me != null && me.alive && engine.cameraMode == 'fpp') {
+      final fwdX = sin(engine.viewYaw), fwdZ = cos(engine.viewYaw);
+      final cosP = cos(engine.viewPitch), sinP = sin(engine.viewPitch);
+      return _Cam3D(
+        pos: _Vec3(
+          me.x + fwdX * 0.25 + shakeX * 0.18,
+          me.y + 1.52 + shakeY * 0.15,
+          me.z + fwdZ * 0.25,
+        ),
+        target: _Vec3(
+          me.x + fwdX * cosP * 14,
+          me.y + 1.48 + sinP * 14,
+          me.z + fwdZ * cosP * 14,
+        ),
+        width: size.width,
+        height: size.height,
+        fovDeg: 62,
+        nearPlane: 0.18,
+      );
+    }
+
+    if (me != null && me.alive && engine.cameraMode == 'tpp') {
+      final fwdX = sin(engine.viewYaw), fwdZ = cos(engine.viewYaw);
+      final rightX = -fwdZ, rightZ = fwdX;
+      final orbitPitch = engine.viewPitch.clamp(-0.34, 0.56);
+      final backDist = cos(orbitPitch * 0.7) * 7.0;
+      final offX = -fwdX * backDist + rightX * 1.1;
+      final offZ = -fwdZ * backDist + rightZ * 1.1;
+      final maxX = max(2.0, engine.arena.halfW - 0.65);
+      final maxZ = max(2.0, engine.arena.halfD - 0.65);
+      var tMax = 1.0;
+      if (offX > 0.001) {
+        tMax = min(tMax, (maxX - me.x) / offX);
+      } else if (offX < -0.001) {
+        tMax = min(tMax, (-maxX - me.x) / offX);
+      }
+      if (offZ > 0.001) {
+        tMax = min(tMax, (maxZ - me.z) / offZ);
+      } else if (offZ < -0.001) {
+        tMax = min(tMax, (-maxZ - me.z) / offZ);
+      }
+      tMax = tMax.clamp(0.25, 1.0);
+      final wallLift = (1 - tMax) * 1.65;
+      final camY = max(1.15, 2.95 - sin(orbitPitch) * 4.8 + wallLift);
+      final lookDist = cos(orbitPitch) * 9.5;
+      final lookY = max(0.35, 1.25 + sin(orbitPitch) * 6.5);
+      return _Cam3D(
+        pos: _Vec3(
+          me.x + offX * tMax + shakeX * 0.45,
+          me.y + camY + shakeY * 0.35,
+          me.z + offZ * tMax,
+        ),
+        target: _Vec3(
+          me.x + fwdX * lookDist + rightX * 0.45,
+          me.y + lookY,
+          me.z + fwdZ * lookDist + rightZ * 0.45,
+        ),
+        width: size.width,
+        height: size.height,
+        fovDeg: 52,
+        nearPlane: 0.2,
+      );
+    }
+
     if (engine.mode == 'public_client') {
       return _Cam3D(
         pos: _Vec3(engine.camX + shakeX, 23.0 + shakeY, engine.camZ + 22.5),
@@ -1238,6 +1307,7 @@ class ArenaPainter extends CustomPainter {
       bool cloaked,
       bool isLocal,
       double walkPhase,
+      double? hpFrac,
     ) {
       final alpha = cloaked ? (isLocal ? 0.46 : 0.18) : 1.0;
       final bc = col.withValues(alpha: alpha);
@@ -1341,20 +1411,20 @@ class ArenaPainter extends CustomPainter {
           0.24 * s, const Color(0xFFFFD166),
           emit: 0.72);
 
-      // 3D Articulated Gun Arm + Barrel + Muzzle Flash
-      final gb = loc(0.7 * s, 0, (0.42 - recoil * 0.24) * s);
-      final brl = loc(0.7 * s, 0, (1.0 - recoil * 0.24) * s);
+      // 3D Articulated Gun Arm (RIGHT HAND!) + Barrel + Muzzle Flash
+      final gb = loc(-0.7 * s, 0, (0.42 - recoil * 0.24) * s);
+      final brl = loc(-0.7 * s, 0, (1.0 - recoil * 0.24) * s);
       addRotatedBox(worldCmds, gb.x, by + bob + 0.72 * s, gb.z, 0.36 * s,
           0.34 * s, 0.92 * s, -yaw, dark);
       addRotatedBox(worldCmds, brl.x, by + bob + 0.78 * s, brl.z, 0.22 * s,
           0.22 * s, 0.58 * s, -yaw, cream);
       if (recoil > 0.25) {
-        final mf = cam.project(loc(0.7 * s, bob + 0.9 * s, 1.42 * s));
+        final mf = cam.project(loc(-0.7 * s, bob + 0.9 * s, 1.42 * s));
         if (mf != null) {
           worldCmds.add(_DrawCmd(mf.z - 0.3, (cv) {
             cv.drawCircle(
               Offset(mf.x, mf.y),
-              (cam.focal / mf.z) * 0.45 * recoil,
+              (cam.focal / mf.z) * 0.42 * recoil,
               Paint()..color = const Color(0xEEFFE57F),
             );
           }));
@@ -1390,11 +1460,65 @@ class ArenaPainter extends CustomPainter {
             0.84 * s, a, const Color(0xDD2DD4BF),
             emit: 0.35);
       }
+
+      // Overhead 3D Billboard Health Bar above every player/bot head
+      if (hpFrac != null) {
+        final barPos = cam.project(_Vec3(bx, by + bob + 2.62 * s, bz));
+        if (barPos != null && barPos.z > 0.6) {
+          final bw = (cam.focal / barPos.z) * 1.48;
+          final bh = max(4.5, (cam.focal / barPos.z) * 0.22);
+          final clampedBw = bw.clamp(28.0, 96.0);
+          final clampedBh = bh.clamp(5.0, 12.0);
+          final frac = hpFrac.clamp(0.0, 1.0);
+          final fillCol = frac > 0.55
+              ? const Color(0xFF22C55E)
+              : frac > 0.28
+                  ? const Color(0xFFF59E0B)
+                  : const Color(0xFFEF4444);
+          worldCmds.add(_DrawCmd(barPos.z - 0.6, (cv) {
+            final rect = Rect.fromCenter(
+              center: Offset(barPos.x, barPos.y),
+              width: clampedBw,
+              height: clampedBh,
+            );
+            final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(99));
+            cv.drawRRect(rrect, Paint()..color = const Color(0xCC0D141F));
+            if (frac > 0.01) {
+              final fillRect = Rect.fromLTWH(
+                rect.left + 1.5,
+                rect.top + 1.5,
+                max(0, (rect.width - 3.0) * frac),
+                max(0, rect.height - 3.0),
+              );
+              cv.drawRRect(
+                RRect.fromRectAndRadius(fillRect, const Radius.circular(99)),
+                Paint()..color = fillCol,
+              );
+            }
+            if (aegis) {
+              cv.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(rect.left + 1.5, rect.top + 1.5, rect.width - 3.0, 2.2),
+                  const Radius.circular(99),
+                ),
+                Paint()..color = const Color(0xFF22D3EE),
+              );
+            }
+            cv.drawRRect(
+              rrect,
+              Paint()
+                ..color = col.withValues(alpha: 0.92)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.6,
+            );
+          }));
+        }
+      }
     }
 
     for (final d in engine.decoys) {
       addBot3D(d.x, 0, d.z, 0, 1, d.color, 1, false, 0, 0, 0, true, false,
-          engine.time * 2);
+          engine.time * 2, null);
     }
     for (final p in engine.players) {
       if (!p.alive) continue;
@@ -1402,6 +1526,10 @@ class ArenaPainter extends CustomPainter {
           (engine.mode == 'public_client' || engine.mode == 'net_client')
               ? p.id == engine.localNetId
               : p.control == 'local';
+      // Hide local player body while in True First-Person View
+      if (isLocal && engine.cameraMode == 'fpp' && engine.phase != 'menu') {
+        continue;
+      }
       final s = p.stats.bodyScale * (p.shrinkTimer > 0 ? 0.65 : 1.0);
       addBot3D(
         p.x,
@@ -1418,20 +1546,35 @@ class ArenaPainter extends CustomPainter {
         p.cloakTimer > 0,
         isLocal,
         p.walkPhase,
+        engine.phase == 'menu' ? null : (p.hp / max(1, p.maxHp)).clamp(0.0, 1.0),
       );
     }
 
-    // 3D Glowing Bullets with specular highlight
+    // Sleek Glowing Plasma Tracer Bullets (crisp core + soft halo + directional tail!)
     for (final b in engine.bullets) {
-      final p = cam.project(_Vec3(b.x, 0.96, b.z));
+      final p = cam.project(_Vec3(b.x, 1.08, b.z));
       if (p == null) continue;
-      final rPx = max(2.8, (cam.focal / p.z) * 0.35 * b.scale);
+      final spd = sqrt(b.vx * b.vx + b.vz * b.vz);
+      final nx = spd > 0.01 ? b.vx / spd : 0.0;
+      final nz = spd > 0.01 ? b.vz / spd : 1.0;
+      final tail = cam.project(_Vec3(b.x - nx * 1.15, 1.08, b.z - nz * 1.15));
+      final rPx = max(2.2, (cam.focal / p.z) * 0.20 * b.scale);
       worldCmds.add(_DrawCmd(p.z, (cv) {
-        cv.drawCircle(Offset(p.x, p.y), rPx * 1.65,
-            Paint()..color = b.color.withValues(alpha: 0.3));
+        if (tail != null) {
+          cv.drawLine(
+            Offset(tail.x, tail.y),
+            Offset(p.x, p.y),
+            Paint()
+              ..color = b.color.withValues(alpha: 0.50)
+              ..strokeWidth = rPx * 1.15
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+        cv.drawCircle(Offset(p.x, p.y), rPx * 1.55,
+            Paint()..color = b.color.withValues(alpha: 0.42));
         cv.drawCircle(Offset(p.x, p.y), rPx, Paint()..color = b.color);
-        cv.drawCircle(Offset(p.x - rPx * 0.28, p.y - rPx * 0.28), rPx * 0.4,
-            Paint()..color = Colors.white70);
+        cv.drawCircle(Offset(p.x, p.y), rPx * 0.48,
+            Paint()..color = Colors.white.withValues(alpha: 0.92));
       }));
     }
 

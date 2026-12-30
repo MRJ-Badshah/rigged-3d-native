@@ -239,6 +239,16 @@ class RiggedNativeEngine extends ChangeNotifier {
   double _pubInputAccum = 0;
   int _lastCountdownInt = 4;
 
+  // Camera View ('arena' | 'tpp' | 'fpp') + dual-axis look rotation
+  String cameraMode = 'arena';
+  double viewYaw = pi;
+  double viewPitch = 0;
+  double _pointerDeltaX = 0;
+  double _pointerDeltaY = 0;
+  bool keyQ = false;
+  bool keyE = false;
+  bool bannerSticky = false;
+
   // Touch inputs
   double moveX = 0, moveY = 0;
   double aimX = 0, aimY = 0;
@@ -247,6 +257,72 @@ class RiggedNativeEngine extends ChangeNotifier {
 
   RiggedNativeEngine() {
     startDemo();
+  }
+
+  BotEntity? get localPlayerEntity {
+    if (mode == 'public_client' || mode == 'net_client') {
+      return players.where((p) => p.id == localNetId).firstOrNull;
+    }
+    if (mode == 'net_host') {
+      return players.where((p) => p.id == localNetId).firstOrNull ??
+          players.where((p) => p.control == 'local').firstOrNull;
+    }
+    return players.where((p) => p.control == 'local').firstOrNull;
+  }
+
+  void setCameraMode(String next) {
+    final valid = (next == 'tpp' || next == 'fpp') ? next : 'arena';
+    final prev = cameraMode;
+    cameraMode = valid;
+    if ((valid == 'tpp' || valid == 'fpp') && prev == 'arena') {
+      final me = localPlayerEntity;
+      if (me != null && (me.aimX.abs() > 0.01 || me.aimZ.abs() > 0.01)) {
+        viewYaw = atan2(me.aimX, me.aimZ);
+      }
+    }
+    _pointerDeltaX = 0;
+    _pointerDeltaY = 0;
+    viewPitch = 0;
+    notifyListeners();
+  }
+
+  String toggleCameraMode() {
+    const order = ['arena', 'tpp', 'fpp'];
+    final next = order[(order.indexOf(cameraMode) + 1) % order.length];
+    setCameraMode(next);
+    return next;
+  }
+
+  void addLookDelta(double dx, [double dy = 0]) {
+    if (cameraMode != 'tpp' && cameraMode != 'fpp') return;
+    _pointerDeltaX += dx;
+    _pointerDeltaY += dy;
+  }
+
+  /// Open-screen thumb swipe on phone rotates camera faster & wider than the fine right joystick.
+  void addTouchLookDelta(double dx, [double dy = 0]) {
+    if (cameraMode != 'tpp' && cameraMode != 'fpp') return;
+    final tx = dx.clamp(-140.0, 140.0);
+    final ty = dy.clamp(-140.0, 140.0);
+    viewYaw -= tx * 0.0085;
+    final minP = cameraMode == 'tpp' ? -0.34 : -0.62;
+    final maxP = cameraMode == 'tpp' ? 0.56 : 0.62;
+    viewPitch = (viewPitch - ty * 0.0062).clamp(minP, maxP);
+  }
+
+  void _applyLookInput(double dt) {
+    if (_pointerDeltaX.abs() > 0.01) {
+      viewYaw -= _pointerDeltaX * 0.0046;
+      _pointerDeltaX = 0;
+    }
+    if (_pointerDeltaY.abs() > 0.01) {
+      final minP = cameraMode == 'tpp' ? -0.34 : -0.62;
+      final maxP = cameraMode == 'tpp' ? 0.56 : 0.62;
+      viewPitch = (viewPitch - _pointerDeltaY * 0.0034).clamp(minP, maxP);
+      _pointerDeltaY = 0;
+    }
+    if (keyQ) viewYaw += 2.35 * dt;
+    if (keyE) viewYaw -= 2.35 * dt;
   }
 
   bool get canPause =>
@@ -260,10 +336,11 @@ class RiggedNativeEngine extends ChangeNotifier {
 
   void togglePause() => setPaused(!paused);
 
-  void showBanner(String text, [Color color = const Color(0xFFFAF7F1), double dur = 1.4]) {
+  void showBanner(String text, [Color color = const Color(0xFFFAF7F1), double dur = 1.4, bool sticky = false]) {
     bannerText = text;
     bannerColor = color;
-    bannerTimer = dur;
+    bannerSticky = sticky;
+    bannerTimer = sticky ? 9999 : dur;
   }
 
   void _clearFx() {
@@ -331,6 +408,7 @@ class RiggedNativeEngine extends ChangeNotifier {
     roundTimer = keepDemo ? 40 : roundTimeSetting;
     roundElapsed = 0;
     _lastCountdownInt = 4;
+    bannerSticky = false;
   }
 
   void startDemo() {
@@ -646,7 +724,7 @@ class RiggedNativeEngine extends ChangeNotifier {
     final dt = rawDt.clamp(0.0, 0.05);
     time += dt;
 
-    if (bannerTimer > 0) {
+    if (bannerTimer > 0 && !bannerSticky) {
       bannerTimer -= dt;
       if (bannerTimer <= 0) bannerText = null;
     }
@@ -658,16 +736,17 @@ class RiggedNativeEngine extends ChangeNotifier {
     }
 
     if (mode == 'public_client') {
+      if (cameraMode == 'tpp' || cameraMode == 'fpp') _applyLookInput(dt);
       _pubInputAccum += dt;
       if (_pubInputAccum >= 0.033) {
+        final sendDt = _pubInputAccum;
         _pubInputAccum = 0;
         final dash = dashQueued;
         dashQueued = false;
-        onPubInput?.call({
-          'mx': moveX, 'mz': moveY,
-          'ax': aimActive ? aimX : 0, 'az': aimActive ? aimY : 1,
-          'fire': aimActive, 'dash': dash,
-        });
+        final me = localPlayerEntity;
+        final inp = _gatherLocalInput(me, sendDt, skipLook: true);
+        inp['dash'] = dash;
+        onPubInput?.call(inp);
       }
       for (final p in players) {
         p.shieldAngle += dt * 3.1;
@@ -679,13 +758,13 @@ class RiggedNativeEngine extends ChangeNotifier {
     }
 
     if (mode == 'net_client') {
+      if (cameraMode == 'tpp' || cameraMode == 'fpp') _applyLookInput(dt);
       final dash = dashQueued;
       dashQueued = false;
-      onClientInput?.call({
-        'mx': moveX, 'mz': moveY,
-        'ax': aimActive ? aimX : 0, 'az': aimActive ? aimY : 1,
-        'fire': aimActive, 'dash': dash,
-      });
+      final me = localPlayerEntity;
+      final inp = _gatherLocalInput(me, dt, skipLook: true);
+      inp['dash'] = dash;
+      onClientInput?.call(inp);
       _updateFx(dt);
       _updateCamera(dt);
       notifyListeners();
@@ -704,6 +783,7 @@ class RiggedNativeEngine extends ChangeNotifier {
       _updateMeteors(dt);
       if (mode != 'demo') _checkRoundEnd();
     } else if (phase == 'countdown') {
+      if (cameraMode == 'tpp' || cameraMode == 'fpp') _applyLookInput(dt);
       _updateArenaMechanics(dt * 0.4);
       for (final p in players) {
         p.shieldAngle += dt * 2.2;
@@ -804,7 +884,8 @@ class RiggedNativeEngine extends ChangeNotifier {
         pendingDraftIds.add(p.id);
       }
       if (lastRoundWinnerId == localNetId) {
-        showBanner('Round Won! Losers are picking…', const Color(0xFFFFD166));
+        final names = humanLosers.map((p) => p.name).join(', ');
+        showBanner('$names is selecting a power…', const Color(0xFFFFD166), 9999, true);
       }
       for (final p in humanLosers) {
         final choices = rollDraftChoices(count: 3, ownedIds: p.cards);
@@ -839,6 +920,50 @@ class RiggedNativeEngine extends ChangeNotifier {
     }
   }
 
+  Map<String, dynamic> _gatherLocalInput(BotEntity? p, double dt, {bool skipLook = false}) {
+    final stepDt = dt.clamp(0.001, 0.05);
+    double mx = moveX, mz = moveY;
+    double ax = p?.aimX ?? 0.0;
+    double az = p?.aimZ ?? 1.0;
+    var fire = aimActive;
+    if (cameraMode == 'tpp' || cameraMode == 'fpp') {
+      if (!skipLook) _applyLookInput(stepDt);
+      if (aimActive) {
+        // Right joystick = gentle/slow micro-rotation while firing (open-screen swipe handles big turns!)
+        final rx = aimX;
+        if (rx.abs() > 0.2) {
+          final mag = (rx.abs() - 0.2) / 0.8;
+          viewYaw -= rx.sign * pow(mag, 1.45).toDouble() * 1.15 * stepDt;
+        }
+        final ry = aimY;
+        if (ry.abs() > 0.22) {
+          final magY = (ry.abs() - 0.22) / 0.78;
+          final minP = cameraMode == 'tpp' ? -0.34 : -0.62;
+          final maxP = cameraMode == 'tpp' ? 0.56 : 0.62;
+          viewPitch = (viewPitch - ry.sign * pow(magY, 1.35).toDouble() * 0.78 * stepDt).clamp(minP, maxP);
+        }
+        fire = true;
+      }
+      final fwdX = sin(viewYaw), fwdZ = cos(viewYaw);
+      final rightX = -fwdZ, rightZ = fwdX;
+      ax = fwdX;
+      az = fwdZ;
+      final forwardIn = -mz;
+      final strafeIn = mx;
+      mx = fwdX * forwardIn + rightX * strafeIn;
+      mz = fwdZ * forwardIn + rightZ * strafeIn;
+      final mlen = sqrt(mx * mx + mz * mz);
+      if (mlen > 1.0) {
+        mx /= mlen;
+        mz /= mlen;
+      }
+    } else if (aimActive) {
+      ax = aimX;
+      az = aimY;
+    }
+    return {'mx': mx, 'mz': mz, 'ax': ax, 'az': az, 'fire': fire, 'dash': false};
+  }
+
   Map<String, dynamic> _gatherInput(BotEntity p, double dt) {
     if (p.control == 'bot') return _botInput(p, dt);
     if (p.control == 'remote') {
@@ -846,56 +971,110 @@ class RiggedNativeEngine extends ChangeNotifier {
     }
     final dash = dashQueued;
     dashQueued = false;
-    return {
-      'mx': moveX, 'mz': moveY,
-      'ax': aimActive ? aimX : p.aimX, 'az': aimActive ? aimY : p.aimZ,
-      'fire': aimActive, 'dash': dash,
-    };
+    final inp = _gatherLocalInput(p, dt);
+    inp['dash'] = dash;
+    return inp;
+  }
+
+  bool _hasLineOfSight(double x1, double z1, double x2, double z2) {
+    final dx = x2 - x1, dz = z2 - z1;
+    final dist = sqrt(dx * dx + dz * dz);
+    if (dist < 0.6) return true;
+    final steps = max(4, (dist / 0.85).ceil());
+    final sp = arena.spinners.isNotEmpty ? arena.spinners.first : null;
+    final spCos = sp != null ? cos(-spinnerAngle) : 1.0;
+    final spSin = sp != null ? sin(-spinnerAngle) : 0.0;
+    for (var i = 1; i < steps; i++) {
+      final t = i / steps;
+      final sx = x1 + dx * t;
+      final sz = z1 + dz * t;
+      for (final w in arena.walls) {
+        if ((sx - w.x).abs() < w.w * 0.5 + 0.15 && (sz - w.z).abs() < w.d * 0.5 + 0.15) {
+          return false;
+        }
+      }
+      if (sp != null) {
+        final rx = sx - sp.x, rz = sz - sp.z;
+        final lx = rx * spCos - rz * spSin;
+        final lz = rx * spSin + rz * spCos;
+        if (lx.abs() < sp.len * 0.5 + 0.15 && lz.abs() < sp.width * 0.5 + 0.15) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   Map<String, dynamic> _botInput(BotEntity bot, double dt) {
     final target = _nearestEnemy(bot);
     if (target == null) return {'mx': 0.0, 'mz': 0.0, 'ax': 0.0, 'az': 1.0, 'fire': false, 'dash': false};
-    final diffScale = difficulty == 'easy' ? 0.52 : difficulty == 'hard' ? 1.0 : 0.78;
+    final isEasy = difficulty == 'easy';
+    final isHard = difficulty == 'hard';
+    final diffScale = isEasy ? 0.36 : isHard ? 0.78 : 0.56;
+    final moveScale = isEasy ? 0.56 : isHard ? 0.88 : 0.72;
     final dx = target.x - bot.x, dz = target.z - bot.z;
     final dist = sqrt(dx * dx + dz * dz).clamp(0.01, 999);
+    final canSee = _hasLineOfSight(bot.x, bot.z, target.x, target.z);
     bot.aiStrafeTimer -= dt;
     if (bot.aiStrafeTimer <= 0) {
-      bot.aiStrafeTimer = 0.8 + _rng.nextDouble() * 1.1;
+      bot.aiStrafeTimer = 1.0 + _rng.nextDouble() * 1.4;
       bot.aiStrafeDir = _rng.nextBool() ? 1 : -1;
     }
     double mx = 0, mz = 0;
     final nx = dx / dist, nz = dz / dist;
-    if (dist > 9.5) { mx += nx; mz += nz; } else if (dist < 5) { mx -= nx; mz -= nz; }
-    mx += -nz * bot.aiStrafeDir * 0.85;
-    mz += nx * bot.aiStrafeDir * 0.85;
+    if (dist > 10.5 || !canSee) {
+      mx += nx * 0.78;
+      mz += nz * 0.78;
+    } else if (dist < 5.5) {
+      mx -= nx * 0.7;
+      mz -= nz * 0.7;
+    }
+    mx += -nz * bot.aiStrafeDir * 0.65;
+    mz += nx * bot.aiStrafeDir * 0.65;
     final edgeDist = sqrt(bot.x * bot.x + bot.z * bot.z);
     if (edgeDist > zoneRadius - 2.6) {
-      mx -= (bot.x / max(edgeDist, 0.1)) * 1.6;
-      mz -= (bot.z / max(edgeDist, 0.1)) * 1.6;
+      mx -= (bot.x / max(edgeDist, 0.1)) * 1.5;
+      mz -= (bot.z / max(edgeDist, 0.1)) * 1.5;
     }
+    mx *= moveScale;
+    mz *= moveScale;
     bool dash = false;
+    final dodgeChance = isEasy ? 0.012 : isHard ? 0.055 : 0.028;
     for (final b in bullets) {
       if (b.ownerId == bot.id) continue;
       final bdx = bot.x - b.x, bdz = bot.z - b.z;
-      if (sqrt(bdx * bdx + bdz * bdz) < 3.6 && bdx * b.vx + bdz * b.vz > 0) {
-        if (_rng.nextDouble() < diffScale * 0.12) dash = true;
+      if (sqrt(bdx * bdx + bdz * bdz) < 3.4 && bdx * b.vx + bdz * b.vz > 0) {
+        if (_rng.nextDouble() < dodgeChance) dash = true;
       }
     }
     for (final pit in arena.pits) {
       final pdx = bot.x - pit.x, pdz = bot.z - pit.z;
       if (pdx.abs() < pit.w * 0.68 && pdz.abs() < pit.d * 0.68) {
-        mx += (pdx >= 0 ? 1 : -1) * 1.8;
-        mz += (pdz >= 0 ? 1 : -1) * 1.8;
+        mx += (pdx >= 0 ? 1 : -1) * 1.6;
+        mz += (pdz >= 0 ? 1 : -1) * 1.6;
       }
     }
-    final lead = diffScale * min(dist / bot.stats.bulletSpeed, 0.35);
-    final jitter = (1 - diffScale) * 1.6;
+    final lead = diffScale * min(dist / bot.stats.bulletSpeed, 0.24);
+    final jitter = isEasy ? 2.4 : isHard ? 0.65 : 1.35;
+    final wantAx = target.x + target.vx * lead - bot.x + sin(time * 4.2 + bot.slot) * jitter;
+    final wantAz = target.z + target.vz * lead - bot.z + cos(time * 3.6 + bot.slot) * jitter;
+    // Smooth aim turn (never instant robotic snap!)
+    final turnRate = isEasy ? 3.4 : isHard ? 7.2 : 5.1;
+    final curA = atan2(bot.aimX, bot.aimZ);
+    final tgtA = atan2(wantAx, wantAz);
+    var adiff = tgtA - curA;
+    while (adiff > pi) { adiff -= 2 * pi; }
+    while (adiff < -pi) { adiff += 2 * pi; }
+    final nextA = curA + adiff.clamp(-turnRate * dt, turnRate * dt);
+    // Burst-and-pause cadence & NEVER blindly fire into walls!
+    final cycle = isEasy ? 2.1 : isHard ? 1.5 : 1.8;
+    final duty = isEasy ? 0.34 : isHard ? 0.62 : 0.46;
+    final inBurst = ((time + bot.slot * 0.73) % cycle) / cycle < duty;
     return {
       'mx': mx, 'mz': mz,
-      'ax': target.x + target.vx * lead - bot.x + sin(time * 5 + bot.slot) * jitter,
-      'az': target.z + target.vz * lead - bot.z + cos(time * 4 + bot.slot) * jitter,
-      'fire': dist < 24 && _rng.nextDouble() < 0.45 + diffScale * 0.45,
+      'ax': sin(nextA),
+      'az': cos(nextA),
+      'fire': canSee && dist < 21 && inBurst && adiff.abs() < 0.55,
       'dash': dash,
     };
   }
@@ -1168,6 +1347,29 @@ class RiggedNativeEngine extends ChangeNotifier {
             final dot = b.vx * nx + b.vz * nz;
             b.vx -= 2 * dot * nx; b.vz -= 2 * dot * nz;
             b.x = bp.x + nx * (bp.r + 0.35 * b.scale); b.z = bp.z + nz * (bp.r + 0.35 * b.scale);
+          }
+        }
+      }
+      if (!remove && arena.spinners.isNotEmpty) {
+        final sp = arena.spinners.first;
+        final rx = b.x - sp.x, rz = b.z - sp.z;
+        final cA = cos(-spinnerAngle), sA = sin(-spinnerAngle);
+        final lx = rx * cA - rz * sA;
+        final lz = rx * sA + rz * cA;
+        final pad = 0.28 * b.scale;
+        if (lx.abs() < sp.len * 0.5 + pad && lz.abs() < sp.width * 0.5 + pad) {
+          if (b.bouncesLeft > 0) {
+            final nx = -sin(spinnerAngle), nz = cos(spinnerAngle);
+            final dot = b.vx * nx + b.vz * nz;
+            b.vx -= 2 * dot * nx;
+            b.vz -= 2 * dot * nz;
+            final push = (lz >= 0 ? 1.0 : -1.0) * (sp.width * 0.5 + pad + 0.14);
+            b.x = sp.x + lx * cos(spinnerAngle) - push * sin(spinnerAngle);
+            b.z = sp.z + lx * sin(spinnerAngle) + push * cos(spinnerAngle);
+            hitWall = true;
+          } else {
+            _spawnBurst(b.x, 0.95, b.z, b.color, 4, 4);
+            remove = true;
           }
         }
       }

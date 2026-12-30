@@ -71,18 +71,21 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
   Timer? draftTimer;
   double draftProgress = 1.0;
 
-  // Touch joystick tracking
+  // Touch joystick & open-screen look swipe tracking
   int? movePtr;
   Offset moveOrigin = Offset.zero;
   Offset moveKnob = Offset.zero;
   int? aimPtr;
   Offset aimOrigin = Offset.zero;
   Offset aimKnob = Offset.zero;
+  int? lookPtr;
+  Offset? lastLookPos;
 
   // Desktop keyboard + mouse state
   final Set<LogicalKeyboardKey> pressedKeys = {};
   final FocusNode focusNode = FocusNode();
   bool mouseDown = false;
+  Offset? lastMousePos;
 
   final nameCtrl = TextEditingController();
   final codeCtrl = TextEditingController();
@@ -263,12 +266,26 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
     if (pressedKeys.contains(LogicalKeyboardKey.keyS) || pressedKeys.contains(LogicalKeyboardKey.arrowDown)) my += 1;
     engine.moveX = mx;
     engine.moveY = my;
+    engine.keyQ = pressedKeys.contains(LogicalKeyboardKey.keyQ);
+    engine.keyE = pressedKeys.contains(LogicalKeyboardKey.keyE);
   }
 
   void _updateDesktopAim(Offset pos, Size size) {
+    if (engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp') {
+      if (lastMousePos != null) {
+        final dx = pos.dx - lastMousePos!.dx;
+        final dy = pos.dy - lastMousePos!.dy;
+        if (dx.abs() < 160 && dy.abs() < 160) {
+          engine.addLookDelta(dx, dy);
+        }
+      }
+      lastMousePos = pos;
+      return;
+    }
+    lastMousePos = null;
     final hit = ArenaPainter.unprojectAim(engine, size, pos);
     if (hit == null) return;
-    final me = engine.players.where((p) => (engine.mode == 'public_client' || engine.mode == 'net_client') ? p.id == engine.localNetId : p.control == 'local').firstOrNull;
+    final me = engine.localPlayerEntity;
     final px = me != null ? me.x : 0.0;
     final pz = me != null ? me.z : 0.0;
     final dx = hit.dx - px;
@@ -278,6 +295,27 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
       engine.aimX = dx / len;
       engine.aimY = dz / len;
     }
+  }
+
+  Widget _buildCrosshair() {
+    return IgnorePointer(
+      child: Center(
+        child: SizedBox(
+          width: 28,
+          height: 28,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(width: 2, height: 10, margin: const EdgeInsets.only(bottom: 16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 2)])),
+              Container(width: 2, height: 10, margin: const EdgeInsets.only(top: 16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 2)])),
+              Container(width: 10, height: 2, margin: const EdgeInsets.only(right: 16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 2)])),
+              Container(width: 10, height: 2, margin: const EdgeInsets.only(left: 16), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 2)])),
+              Container(width: 4, height: 4, decoration: const BoxDecoration(color: Color(0xFFFF5A3C), shape: BoxShape.circle)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -295,6 +333,9 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
             pressedKeys.add(key);
             if ((key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.keyP) && engine.canPause) {
               engine.togglePause();
+            } else if (key == LogicalKeyboardKey.keyC && engine.phase != 'menu') {
+              setState(() => engine.toggleCameraMode());
+              lastMousePos = null;
             } else if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.shiftLeft) {
               engine.dashQueued = true;
             } else if (draftPicker != null && draftOnPick != null) {
@@ -312,21 +353,24 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           if (isDesktop) _syncDesktopKeys();
         },
         child: MouseRegion(
+          onExit: (_) => lastMousePos = null,
           onHover: (e) {
-            if (isDesktop && engine.phase == 'playing') {
+            if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
               _updateDesktopAim(e.localPosition, size);
+            } else {
+              lastMousePos = null;
             }
           },
           child: Listener(
             onPointerDown: (e) {
-              if (isDesktop && engine.phase == 'playing' && draftPicker == null && !engine.paused && modal == null) {
+              if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
                 mouseDown = true;
                 _updateDesktopAim(e.localPosition, size);
-                engine.aimActive = true;
+                if (engine.phase == 'playing') engine.aimActive = true;
               }
             },
             onPointerMove: (e) {
-              if (isDesktop && mouseDown && engine.phase == 'playing') {
+              if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
                 _updateDesktopAim(e.localPosition, size);
               }
             },
@@ -339,17 +383,61 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // Live 3D-Projected Native Arena Canvas
-                CustomPaint(painter: ArenaPainter(engine), child: const SizedBox.expand()),
+                // Live 3D-Projected Native Arena Canvas (with open-screen touch swipe look in FPP/TPP!)
+                Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (e) {
+                    if (e.kind == PointerDeviceKind.touch &&
+                        lookPtr == null &&
+                        e.pointer != movePtr &&
+                        e.pointer != aimPtr &&
+                        engine.phase != 'menu' &&
+                        draftPicker == null &&
+                        !engine.paused &&
+                        modal == null &&
+                        (engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp')) {
+                      lookPtr = e.pointer;
+                      lastLookPos = e.localPosition;
+                    }
+                  },
+                  onPointerMove: (e) {
+                    if (e.pointer == lookPtr && lastLookPos != null) {
+                      final dx = e.localPosition.dx - lastLookPos!.dx;
+                      final dy = e.localPosition.dy - lastLookPos!.dy;
+                      lastLookPos = e.localPosition;
+                      engine.addTouchLookDelta(dx, dy);
+                    }
+                  },
+                  onPointerUp: (e) {
+                    if (e.pointer == lookPtr) {
+                      lookPtr = null;
+                      lastLookPos = null;
+                    }
+                  },
+                  onPointerCancel: (e) {
+                    if (e.pointer == lookPtr) {
+                      lookPtr = null;
+                      lastLookPos = null;
+                    }
+                  },
+                  child: CustomPaint(painter: ArenaPainter(engine), child: const SizedBox.expand()),
+                ),
 
                 // Animated State Layer (HUD, Touch Sticks, Overlays)
                 AnimatedBuilder(
                   animation: engine,
                   builder: (_, __) {
                     final inGame = engine.phase != 'menu';
+                    final showCross = inGame &&
+                        (engine.cameraMode == 'tpp' || engine.cameraMode == 'fpp') &&
+                        draftPicker == null &&
+                        !engine.paused &&
+                        modal == null &&
+                        engine.phase != 'gameover';
                     return Stack(
                       fit: StackFit.expand,
                       children: [
+                        if (showCross) _buildCrosshair(),
                         if (inGame) _buildHud(),
                         if (!isDesktop && inGame && draftPicker == null && !engine.paused && engine.phase != 'gameover') _buildTouchControls(),
                         if (engine.bannerText != null && inGame) _buildBanner(),
@@ -405,6 +493,11 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
       right: 14,
       child: Row(
         children: [
+          _utilBtn(engine.cameraMode.toUpperCase(), () => setState(() {
+            engine.toggleCameraMode();
+            lastMousePos = null;
+          }), mono: true),
+          const SizedBox(width: 7),
           _utilBtn(engine.timeOfDay.toUpperCase(), _cycleTod, mono: true),
           const SizedBox(width: 7),
           _utilBtn(darkUi ? '☀' : '☾', () => setState(() => darkUi = !darkUi)),
@@ -465,10 +558,10 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
         ? 'Rotate All (8)'
         : (arenaDefs[engine.selectedArena]?.name ?? engine.selectedArena);
     final diffLabel = engine.difficulty == 'easy'
-        ? 'Chill'
+        ? 'Easy'
         : engine.difficulty == 'hard'
-            ? 'Ruthless'
-            : 'Sharp';
+            ? 'Hard'
+            : 'Normal';
     final todLabel = engine.timeOfDay[0].toUpperCase() + engine.timeOfDay.substring(1);
 
     return Container(
@@ -499,14 +592,19 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.asset('assets/logo.png', width: compact ? 44 : 52, height: compact ? 44 : 52, fit: BoxFit.cover),
+                    ),
+                    const SizedBox(width: 12),
                     Text(
                       'RIGGED',
                       style: TextStyle(
-                        fontSize: compact ? 40 : 48,
+                        fontSize: compact ? 38 : 44,
                         fontWeight: FontWeight.w900,
-                        letterSpacing: -2.4,
+                        letterSpacing: -2.2,
                         color: _ink,
                         height: 0.94,
                       ),
@@ -631,10 +729,22 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                         ],
                       ),
                       const SizedBox(height: 7),
-                      _ruleChip('BOT AI', diffLabel, () {
-                        const opts = ['easy', 'normal', 'hard'];
-                        setState(() => engine.difficulty = opts[(opts.indexOf(engine.difficulty) + 1) % opts.length]);
-                      }),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ruleChip('BOT AI', diffLabel, () {
+                              const opts = ['easy', 'normal', 'hard'];
+                              setState(() => engine.difficulty = opts[(opts.indexOf(engine.difficulty) + 1) % opts.length]);
+                            }),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: _ruleChip('CAMERA', engine.cameraMode.toUpperCase(), () {
+                              setState(() => engine.toggleCameraMode());
+                            }),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -759,12 +869,21 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           child: Wrap(
             spacing: 8,
             runSpacing: 7,
+            crossAxisAlignment: WrapCrossAlignment.start,
             children: cardsList.map((p) {
               final counts = <String, int>{};
               for (final cid in p.cards) {
                 counts[cid] = (counts[cid] ?? 0) + 1;
               }
-              return Opacity(
+              final isLocalCard = (engine.mode == 'public_client' || engine.mode == 'net_client')
+                  ? p.id == engine.localNetId
+                  : p.control == 'local';
+              final maxDashes = max(1, p.stats.maxDashes);
+              final dashReady = p.dashCharges > 0;
+              final dashCdMax = max(0.2, p.stats.dashCooldown);
+              final dashPct = dashReady ? 1.0 : (p.dashCd / dashCdMax).clamp(0.0, 1.0);
+              final dashLeft = max(0.0, dashCdMax - p.dashCd);
+              final cardWidget = Opacity(
                 opacity: p.alive ? 1.0 : 0.48,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(13),
@@ -874,6 +993,66 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                     ),
                   ),
                 ),
+              );
+              if (!isLocalCard) return cardWidget;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  cardWidget,
+                  const SizedBox(height: 5),
+                  Container(
+                    width: 170,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC10161F),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: dashReady ? const Color(0x6638BDF8) : const Color(0x28FFFFFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Text('⚡', style: TextStyle(fontSize: 9, color: Color(0xFF38BDF8))),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: LinearProgressIndicator(
+                              value: dashPct,
+                              minHeight: 4,
+                              backgroundColor: const Color(0x24FFFFFF),
+                              valueColor: AlwaysStoppedAnimation(dashReady ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          dashReady ? 'READY' : '${dashLeft.toStringAsFixed(1)}s',
+                          style: TextStyle(
+                            color: dashReady ? const Color(0xFF7DD3FC) : const Color(0xFFFCD34D),
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Row(
+                          children: List.generate(
+                            maxDashes,
+                            (i) => Container(
+                              width: 5,
+                              height: 5,
+                              margin: const EdgeInsets.only(left: 2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: i < p.dashCharges ? const Color(0xFF38BDF8) : const Color(0x33FFFFFF),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               );
             }).toList(),
           ),
