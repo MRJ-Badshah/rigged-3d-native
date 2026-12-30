@@ -249,10 +249,12 @@ class RiggedNativeEngine extends ChangeNotifier {
   bool keyE = false;
   bool bannerSticky = false;
 
-  // Touch inputs
+  // Touch / Mouse inputs (keep desktop mouseFire strictly separate from phone right joystick touchAimActive!)
   double moveX = 0, moveY = 0;
   double aimX = 0, aimY = 0;
   bool aimActive = false;
+  bool touchAimActive = false;
+  bool mouseFire = false;
   bool dashQueued = false;
 
   RiggedNativeEngine() {
@@ -331,6 +333,11 @@ class RiggedNativeEngine extends ChangeNotifier {
   void setPaused(bool v) {
     if (v && !canPause) return;
     paused = v;
+    if (v) {
+      mouseFire = false;
+      touchAimActive = false;
+      aimActive = false;
+    }
     notifyListeners();
   }
 
@@ -925,11 +932,11 @@ class RiggedNativeEngine extends ChangeNotifier {
     double mx = moveX, mz = moveY;
     double ax = p?.aimX ?? 0.0;
     double az = p?.aimZ ?? 1.0;
-    var fire = aimActive;
+    var fire = mouseFire || touchAimActive || aimActive;
     if (cameraMode == 'tpp' || cameraMode == 'fpp') {
       if (!skipLook) _applyLookInput(stepDt);
-      if (aimActive) {
-        // Right joystick = gentle/slow micro-rotation while firing (open-screen swipe handles big turns!)
+      if (touchAimActive) {
+        // Phone right joystick ONLY = gentle/slow micro-rotation while firing (never runs on desktop mouse fire!)
         final rx = aimX;
         if (rx.abs() > 0.2) {
           final mag = (rx.abs() - 0.2) / 0.8;
@@ -957,7 +964,7 @@ class RiggedNativeEngine extends ChangeNotifier {
         mx /= mlen;
         mz /= mlen;
       }
-    } else if (aimActive) {
+    } else if (fire) {
       ax = aimX;
       az = aimY;
     }

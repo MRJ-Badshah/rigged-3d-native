@@ -353,7 +353,13 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           if (isDesktop) _syncDesktopKeys();
         },
         child: MouseRegion(
-          onExit: (_) => lastMousePos = null,
+          onExit: (_) {
+            lastMousePos = null;
+            if (isDesktop) {
+              mouseDown = false;
+              engine.mouseFire = false;
+            }
+          },
           onHover: (e) {
             if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
               _updateDesktopAim(e.localPosition, size);
@@ -363,21 +369,27 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
           },
           child: Listener(
             onPointerDown: (e) {
-              if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
+              if (isDesktop && e.kind == PointerDeviceKind.mouse && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
                 mouseDown = true;
                 _updateDesktopAim(e.localPosition, size);
-                if (engine.phase == 'playing') engine.aimActive = true;
+                if (engine.phase == 'playing') engine.mouseFire = true;
               }
             },
             onPointerMove: (e) {
-              if (isDesktop && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
+              if (isDesktop && e.kind == PointerDeviceKind.mouse && (engine.phase == 'playing' || engine.phase == 'countdown') && draftPicker == null && !engine.paused && modal == null) {
                 _updateDesktopAim(e.localPosition, size);
               }
             },
-            onPointerUp: (_) {
-              if (isDesktop) {
+            onPointerUp: (e) {
+              if (isDesktop && e.kind == PointerDeviceKind.mouse) {
                 mouseDown = false;
-                engine.aimActive = false;
+                engine.mouseFire = false;
+              }
+            },
+            onPointerCancel: (e) {
+              if (isDesktop && e.kind == PointerDeviceKind.mouse) {
+                mouseDown = false;
+                engine.mouseFire = false;
               }
             },
             child: Stack(
@@ -1312,6 +1324,9 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                 aimPtr = null;
                 setState(() => aimKnob = Offset.zero);
                 engine.aimActive = false;
+                engine.touchAimActive = false;
+                engine.aimX = 0;
+                engine.aimY = 0;
               }
             },
             onPointerCancel: (e) {
@@ -1319,6 +1334,9 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
                 aimPtr = null;
                 setState(() => aimKnob = Offset.zero);
                 engine.aimActive = false;
+                engine.touchAimActive = false;
+                engine.aimX = 0;
+                engine.aimY = 0;
               }
             },
             child: ClipOval(
@@ -1394,6 +1412,7 @@ class _GameHomeState extends State<GameHome> with SingleTickerProviderStateMixin
     engine.aimX = delta.dx / maxR;
     engine.aimY = delta.dy / maxR;
     engine.aimActive = d > 6;
+    engine.touchAimActive = d > 6;
   }
 
   Widget _buildLobbyModal() {
